@@ -1,42 +1,42 @@
-import sys
+"""Agent 的结构测试与统计测试,不调用真实模型。"""
 
-from langchain_core.messages import AIMessage, ToolMessage
+import pytest
+from langchain_core.messages import AIMessage
 
-from backend.app.agent.agent import get_agent
+from backend.app.agent.runner import summarize_usage
 from backend.app.core.settings import get_settings
 
-DEFAULT_QUESTION = "现在几点了？先调用工具确认，再用一句话告诉我。"
+
+def test_summarize_usage_sums_multiple_model_calls() -> None:
+    """一次任务里模型被调用两次，token 必须累加而不是取最后一次。"""
+    messages = [
+        AIMessage(
+            content="",
+            tool_calls=[{"name": "echo", "args": {"text": "hi"}, "id": "call_1"}],
+            usage_metadata={"input_tokens": 10, "output_tokens": 5, "total_tokens": 15},
+        ),
+        AIMessage(
+            content="好了",
+            usage_metadata={"input_tokens": 20, "output_tokens": 8, "total_tokens": 28},
+        ),
+    ]
+
+    input_tokens, output_tokens, total_tokens, model_calls, tool_calls = summarize_usage(messages)
+
+    assert (input_tokens, output_tokens, total_tokens) == (30, 13, 43)
+    assert model_calls == 2
+    assert tool_calls == 1
 
 
-def main() -> int:
-    question = " ".join(sys.argv[1:]).strip() or DEFAULT_QUESTION
-    settings = get_settings()
+@pytest.mark.skipif(
+    not get_settings().llm_configured,
+    reason="未配置 CODEPILOT_LLM_API_KEY，跳过需要真实模型的测试",
+)
+def test_agent_graph_has_model_and_tools_nodes() -> None:
+    """Agent 装配完成后应是一张含 model / tools 节点的图。"""
+    from backend.app.agent.agent import get_agent
 
+    nodes = set(get_agent().nodes)
 
-
-    agent = get_agent()
-    result = agent.invoke({"messages": [{"role": "user", "content": question}]})
-
-    # 逐条打印消息，看清 Agent 的完整轨迹
-    for i, message in enumerate(result["messages"], start=1):
-        kind = type(message).__name__
-        print(f"\n[{i}] {kind}")
-        if isinstance(message, AIMessage):
-            if message.tool_calls:
-                for call in message.tool_calls:
-                    print(f"     -> 调用工具 {call['name']}({call['args']})  id={call['id']}")
-            if message.content:
-                print(f"     content: {message.content}")
-        elif isinstance(message, ToolMessage):
-            print(f"     {message.name} 返回: {message.content}")
-        else:
-            print(f"     {message.content}")
-
-    final = result["messages"][-1]
-    print("\n" + "=" * 70)
-    print("最终回答:", final.content)
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+    assert "model" in nodes
+    assert "tools" in nodes
