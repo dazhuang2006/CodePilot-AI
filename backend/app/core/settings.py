@@ -1,0 +1,53 @@
+"""全局配置"""
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings,SettingsConfigDict
+
+
+# backend/app/core/settings.py -> parents[0]=core, [1]=app, [2]=backend, [3]=仓库根目录
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+PROJECT_ROOT = BACKEND_DIR.parent
+
+
+class Settings(BaseSettings):
+    model_config =SettingsConfigDict(
+        env_file=PROJECT_ROOT/ ".env",
+        env_file_encoding = 'utf-8',
+        env_prefix = 'CODEPILOT_',
+        extra='ignore',
+    )
+    #系统信息
+    app_name: str = "CodePilot AI"
+    app_version: str = "0.1.0"
+    environment: str = "local"
+    debug: bool = False
+    api_prefix: str = '/api'
+
+    #大模型配置
+    llm_provider: str
+    llm_base_url: str
+    llm_model: str
+    llm_api_key: SecretStr | None = None
+    llm_temperature: float = 0.2    #热度0-2，越靠近0越适合数理
+    llm_max_retries: int = 2       #最大调用次数
+    llm_timeout_seconds: float = 60.0  #最大反应时间
+
+    #agent设置
+    agent_max_model_calls: int = 20  # 单轮任务里模型最多被调几次（防死循环）
+    agent_max_tool_calls: int = 30  # 单轮任务里工具最多被调几次
+
+    @property
+    def llm_configured(self) -> bool:
+        """是否具备调用模型的最小条件。
+        property 不进 model_fields，也不进 repr。"""
+        key = self.llm_api_key
+        return key is not None and key.get_secret_value().strip() != ""
+
+
+@lru_cache
+#这个相当于给函数写了缓存
+def get_settings()->Settings:
+    """返回Settings实例"""
+    return Settings()

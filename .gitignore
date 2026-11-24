@@ -1,0 +1,52 @@
+# ============================================================
+# CodePilot AI —— 忽略规则
+#
+# 原则：忽略「可再生成」与「含密钥」的东西，提交「项目事实」。
+#
+# .specify/ 与 .dsh/ 按项目所有者的要求仅保留在本地，不进版本库。
+# 如需在别的机器恢复，用 `specify init --here --integration dsh` 重新生成。
+# ============================================================
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# ---- 环境与密钥（.env.example 例外，可入库）----
+.env
+.env.*
+!.env.example
+
+# ---- 运行时产物（日志、沙箱输出、会话数据库）----
+logs/
+*.log
+runs/
+*.db
+*.sqlite
+*.sqlite3
+
+# ---- 前端（Vue 3 / Vite，后期启用）----
+node_modules/
+dist/
+.vite/
+
+# ---- Agent / Spec Kit 本地工作区（仅本地，不入库）----
+.dsh/
+.specify/
+
+# ---- IDE ----
+.idea/
+.vscode/
+
+# ---- 操作系统 ----
+.DS_Store
+Thumbs.db
+desktop.ini
