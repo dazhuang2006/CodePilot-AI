@@ -2,6 +2,8 @@ import fnmatch
 import logging
 from pathlib import Path
 
+from langchain_core.tools import tool
+
 from backend.app.core.settings import get_settings
 
 logger=logging.getLogger(__name__)
@@ -19,7 +21,7 @@ MAX_LINE_WIDTH = 6  # 行号列宽
 class ToolPermissionError(RuntimeError):
     """工具因安全策略拒绝执行。"""
 
-def _is_sensitive(relative: Path) -> bool:
+def is_sensitive(relative: Path) -> bool:
     #有问题返回true
     if any(part in _DENY_DIRS for part in relative.parts):
         return True
@@ -33,18 +35,25 @@ def resolve_workspace_path(raw:str)->Path:
     root=Path(settings.agent_workspace_root).resolve()
     candidate=Path(raw)
     #拿到绝对路径
-    candidate=(candidate if candidate.is_absolute() else root / candidate).resolve()
+    resolved=(candidate if candidate.is_absolute() else root / candidate).resolve()
 
     try:
         #如果candidate的确在root里面
-        relative=candidate.relative_to(root)
+        relative=resolved.relative_to(root)
     except ValueError:
         raise ToolPermissionError(f"拒绝访问：{raw} 超出工作区范围 {root}")from None
-    if _is_sensitive(relative):
+    if is_sensitive(relative):
         raise ToolPermissionError(f"拒绝访问，{relative}是敏感文件或目录")
-    return relative
-
+    return resolved
+@tool(parse_docstring=True)
 def read_file(path:str,start_line:int =1,end_line: int | None = None):
+    """读取工作区内的文本文件，返回带行号的内容。
+
+    Args:
+        path: 相对工作区根的路径，例如 "backend/app/main.py"。
+        start_line: 起始行号，从 1 开始。
+        end_line: 结束行号（含）。省略时读到上限为止。
+    """
     settings=get_settings()
     try:
         resolved = resolve_workspace_path(path)
@@ -61,7 +70,7 @@ def read_file(path:str,start_line:int =1,end_line: int | None = None):
     if end_line is not None and end_line < start_line:
         return f"ERROR: end_line({end_line}) 不能小于 start_line({start_line})"
 
-    limit_bytes=settings.agent_tool_max_read_lines
+    limit_bytes=settings.agent_tool_max_read_bytes
     max_lines=settings.agent_tool_max_read_lines
     #读取这个文件有多大
     total_bytes=resolved.stat().st_size

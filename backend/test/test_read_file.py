@@ -1,4 +1,8 @@
-"""read_file 的路径边界与截断行为测试（不联网）。"""
+"""read_file 的路径边界与截断行为测试（不联网）。
+
+read_file 现在是 @tool 装饰过的 StructuredTool，调用方式为 .invoke({...})，
+参数名与模型看到的 schema 一致——这本身也是一层验证。
+"""
 
 import os
 
@@ -30,46 +34,58 @@ def workspace(tmp_path, monkeypatch):
     return root, outside
 
 
-def test_reads_file_with_line_numbers(workspace):
-    text = read_file("sub/a.py", start_line=2, end_line=3)
+def test_tool_schema_exposes_parameter_descriptions() -> None:
+    """@tool(parse_docstring=True) 应把 Args 段落变成模型可见的参数说明。"""
+    fields = read_file.args_schema.model_fields
+
+    assert fields["path"].description
+    assert fields["start_line"].description
+    assert fields["end_line"].description
+
+
+def test_reads_file_with_line_numbers(workspace) -> None:
+    text = read_file.invoke({"path": "sub/a.py", "start_line": 2, "end_line": 3})
+
     assert "2 | l2" in text
     assert "3 | l3" in text
     assert "l1" not in text
 
 
-def test_rejects_parent_escape(workspace):
-    assert read_file("../outside.txt").startswith("ERROR")
+def test_rejects_parent_escape(workspace) -> None:
+    assert read_file.invoke({"path": "../outside.txt"}).startswith("ERROR")
 
 
-def test_rejects_absolute_path_outside(workspace):
+def test_rejects_absolute_path_outside(workspace) -> None:
     root, outside = workspace
-    assert read_file(str(outside)).startswith("ERROR")
+    assert read_file.invoke({"path": str(outside)}).startswith("ERROR")
 
 
-def test_rejects_env_file(workspace):
-    assert read_file(".env").startswith("ERROR")
+def test_rejects_env_file(workspace) -> None:
+    assert read_file.invoke({"path": ".env"}).startswith("ERROR")
 
 
-def test_rejects_binary_file(workspace):
-    assert read_file("bin.dat").startswith("ERROR")
+def test_rejects_binary_file(workspace) -> None:
+    assert read_file.invoke({"path": "bin.dat"}).startswith("ERROR")
 
 
-def test_truncates_by_lines_and_reports_remaining(workspace):
-    text = read_file("sub/a.py")
+def test_truncates_by_lines_and_reports_remaining(workspace) -> None:
+    text = read_file.invoke({"path": "sub/a.py"})
+
     assert "已截断" in text
     assert "start_line=3" in text
 
 
-def test_truncates_by_bytes(workspace):
-    text = read_file("big.txt")
+def test_truncates_by_bytes(workspace) -> None:
+    text = read_file.invoke({"path": "big.txt"})
+
     assert "超过单次上限" in text
 
 
-def test_rejects_out_of_range_start(workspace):
-    assert read_file("sub/a.py", start_line=99).startswith("ERROR")
+def test_rejects_out_of_range_start(workspace) -> None:
+    assert read_file.invoke({"path": "sub/a.py", "start_line": 99}).startswith("ERROR")
 
 
-def test_symlink_escape_is_rejected(workspace):
+def test_symlink_escape_is_rejected(workspace) -> None:
     root, outside = workspace
     link = root / "escape.txt"
     try:
@@ -77,4 +93,4 @@ def test_symlink_escape_is_rejected(workspace):
     except OSError:
         pytest.skip("当前环境无创建符号链接的权限")
 
-    assert read_file("escape.txt").startswith("ERROR")
+    assert read_file.invoke({"path": "escape.txt"}).startswith("ERROR")

@@ -2,7 +2,7 @@ import sys
 
 from langchain_core.messages import AIMessage, ToolMessage
 
-from backend.app.agent.agent import get_agent
+from backend.app.agent.runner import run_agent
 from backend.app.core.settings import get_settings
 
 DEFAULT_QUESTION = "现在几点了？先调用工具确认，再用一句话告诉我。"
@@ -12,30 +12,30 @@ def main() -> int:
     question = " ".join(sys.argv[1:]).strip() or DEFAULT_QUESTION
     settings = get_settings()
 
+    print(f"model = {settings.llm_model} | base = {settings.llm_base_url}")
+    print(f"user  = {question}")
 
+    result = run_agent(question)
 
-    agent = get_agent()
-    result = agent.invoke({"messages": [{"role": "user", "content": question}]})
-
-    # 逐条打印消息，看清 Agent 的完整轨迹
-    for i, message in enumerate(result["messages"], start=1):
-        kind = type(message).__name__
-        print(f"\n[{i}] {kind}")
+    for index, message in enumerate(result.messages, start=1):
+        print(f"\n[{index}] {type(message).__name__}")
         if isinstance(message, AIMessage):
-            if message.tool_calls:
-                for call in message.tool_calls:
-                    print(f"     -> 调用工具 {call['name']}({call['args']})  id={call['id']}")
+            for call in message.tool_calls:
+                print(f"     -> {call['name']}({call['args']})")
             if message.content:
-                print(f"     content: {message.content}")
+                print(f"     {message.content}")
         elif isinstance(message, ToolMessage):
             print(f"     {message.name} 返回: {message.content}")
         else:
             print(f"     {message.content}")
-        print(f"model = {settings.llm_model} | base = {settings.llm_base_url}")
 
-    final = result["messages"][-1]
     print("\n" + "=" * 70)
-    print("最终回答:", final.content)
+    print(f"回答: {result.answer}")
+    print(
+        f"统计: 模型 {result.model_calls} 次 | 工具 {result.tool_calls} 次 | "
+        f"tokens in={result.input_tokens} out={result.output_tokens} total={result.total_tokens} | "
+        f"{result.duration_ms} ms"
+    )
     return 0
 
 

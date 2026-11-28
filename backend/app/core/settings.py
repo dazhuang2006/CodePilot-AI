@@ -37,11 +37,14 @@ class Settings(BaseSettings):
     agent_max_model_calls: int = 20  # 单轮任务里模型最多被调几次（防死循环）
     agent_max_tool_calls: int = 30  # 单轮任务里工具最多被调几次
     agent_run_timeout_seconds: float = 120.0  # 单次 HTTP 请求允许的最长执行时间
+    agent_tool_max_list_entries: int = 200  # list_dir 最多返回的条目数
+    agent_tool_max_search_results: int = 50  # search_code 最多返回的匹配数
 
     #工具传入限制，工作区
     agent_workspace_root:Path = PROJECT_ROOT
     agent_tool_max_read_bytes: int = 64_000
     agent_tool_max_read_lines: int =2_000
+
 
     @property
     def llm_configured(self) -> bool:
