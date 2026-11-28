@@ -1,0 +1,111 @@
+import fnmatch
+import logging
+from pathlib import Path
+
+from backend.app.core.settings import get_settings
+
+logger=logging.getLogger(__name__)
+
+
+
+# 匹配文件名，大小写不敏感
+_SENSITIVE_PATTERNS = (".env", ".env.*", "*.pem", "*.key", "*.pfx", "id_rsa*", "credentials*")
+# 匹配路径中的目录名
+_DENY_DIRS = (".git",)
+
+MAX_LINE_WIDTH = 6  # 行号列宽
+
+
+class ToolPermissionError(RuntimeError):
+    """工具因安全策略拒绝执行。"""
+
+def _is_sensitive(relative: Path) -> bool:
+    #有问题返回true
+    if any(part in _DENY_DIRS for part in relative.parts):
+        return True
+    #文件是否敏感
+    name = relative.name.lower()
+    return any(fnmatch.fnmatchcase(name, pattern) for pattern in _SENSITIVE_PATTERNS)
+
+def resolve_workspace_path(raw:str)->Path:
+    settings=get_settings()
+    #拿到工作路径
+    root=Path(settings.agent_workspace_root).resolve()
+    candidate=Path(raw)
+    #拿到绝对路径
+    candidate=(candidate if candidate.is_absolute() else root / candidate).resolve()
+
+    try:
+        #如果candidate的确在root里面
+        relative=candidate.relative_to(root)
+    except ValueError:
+        raise ToolPermissionError(f"拒绝访问：{raw} 超出工作区范围 {root}")from None
+    if _is_sensitive(relative):
+        raise ToolPermissionError(f"拒绝访问，{relative}是敏感文件或目录")
+    return relative
+
+def read_file(path:str,start_line:int =1,end_line: int | None = None):
+    settings=get_settings()
+    try:
+        resolved = resolve_workspace_path(path)
+    except ToolPermissionError as exc:
+        logger.warning("read_file 拒绝: %s", exc)
+        return f"ERROR: {exc}"
+
+    if not resolved.exists():
+        return f"ERROR: 文件不存在: {path}"
+    if not resolved.is_file():
+        return f"ERROR: 不是文件: {path}"
+    if start_line < 1:
+        return "ERROR: start_line 必须 >= 1"
+    if end_line is not None and end_line < start_line:
+        return f"ERROR: end_line({end_line}) 不能小于 start_line({start_line})"
+
+    limit_bytes=settings.agent_tool_max_read_lines
+    max_lines=settings.agent_tool_max_read_lines
+    #读取这个文件有多大
+    total_bytes=resolved.stat().st_size
+    truncated_bytes=total_bytes > limit_bytes
+
+    try:
+        #以二进制打开文件
+        with resolved.open("rb") as handle:
+            raw = handle.read(limit_bytes)
+    except OSError as exc:
+        return f"ERROR: 读取失败: {exc}"
+    #二进制文件不支持，\x00一般只出现在二进制文件
+    if b"\x00" in raw[:2048]:
+        return f"ERROR: 二进制文件，无法按文本读取: {path}"
+    #解码，.splitlines排成列表
+    lines = raw.decode("utf-8", errors="replace").splitlines()
+    total_lines = len(lines)
+    #起读位置大于总行数
+    if start_line > total_lines:
+        return f"ERROR: start_line({start_line}) 超出文件行数({total_lines})"
+
+    stop = total_lines if end_line is None else min(end_line, total_lines)
+    selected = lines[start_line - 1: stop]
+
+    truncated_lines = len(selected) > max_lines
+    selected = selected[:max_lines]
+    #计算行号对齐宽度
+    width = max(MAX_LINE_WIDTH, len(str(start_line + len(selected) - 1)))
+    #给输出加上行号
+    numbered = "\n".join(
+        f"{start_line + offset:>{width}} | {text}" for offset, text in enumerate(selected)
+    )
+
+    notes: list[str] = []
+    if truncated_lines:
+        notes.append(
+            f"已截断：本次最多返回 {max_lines} 行，本段还剩 {len(lines[start_line - 1: stop]) - max_lines} 行未显示，"
+            f"请用 start_line={start_line + max_lines} 继续读取"
+        )
+    if truncated_bytes:
+        notes.append(
+            f"文件共 {total_bytes} 字节，超过单次上限 {limit_bytes} 字节，后面内容未读取"
+        )
+    if notes:
+        numbered += "\n\n[提示] " + "；".join(notes)
+
+    return numbered

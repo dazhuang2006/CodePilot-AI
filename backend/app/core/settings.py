@@ -38,6 +38,11 @@ class Settings(BaseSettings):
     agent_max_tool_calls: int = 30  # 单轮任务里工具最多被调几次
     agent_run_timeout_seconds: float = 120.0  # 单次 HTTP 请求允许的最长执行时间
 
+    #工具传入限制，工作区
+    agent_workspace_root:Path = PROJECT_ROOT
+    agent_tool_max_read_bytes: int = 64_000
+    agent_tool_max_read_lines: int =2_000
+
     @property
     def llm_configured(self) -> bool:
         """是否具备调用模型的最小条件。
