@@ -26,7 +26,6 @@ class Settings(BaseSettings):
     api_prefix: str = '/api'
 
     #大模型配置
-    llm_provider: str
     llm_base_url: str
     llm_model: str
     llm_api_key: SecretStr | None = None
@@ -37,6 +36,7 @@ class Settings(BaseSettings):
     #agent设置
     agent_max_model_calls: int = 20  # 单轮任务里模型最多被调几次（防死循环）
     agent_max_tool_calls: int = 30  # 单轮任务里工具最多被调几次
+    agent_run_timeout_seconds: float = 120.0  # 单次 HTTP 请求允许的最长执行时间
 
     @property
     def llm_configured(self) -> bool:

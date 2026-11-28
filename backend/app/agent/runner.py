@@ -46,19 +46,12 @@ def summarize_usage(messages:list[BaseMessage])->tuple[int,int,int,int,int]:
         total_tokens += int(legacy.get("total_tokens", 0) or 0)
 
     return input_tokens, output_tokens, total_tokens, model_calls, tool_calls
-
-def run_agent(question: str) -> AgentRunResult:
-    """同步跑一轮 Agent 任务，返回结构化结果。"""
-    started = time.perf_counter()
-    state = get_agent().invoke({"messages": [{"role": "user", "content": question}]})
-    duration_ms = int((time.perf_counter() - started) * 1000)
-
-    messages = list(state["messages"])
-    input_tokens, output_tokens, total_tokens, model_calls, tool_calls = summarize_usage(messages)
-
-    final = messages[-1]
-    answer = final.content if isinstance(final.content, str) else str(final.content)
-
+def build_result(question:str,messages:list[BaseMessage],duration_ms:int) -> AgentRunResult:
+    """结构化返回"""
+    input_tokens, output_tokens, total_tokens, model_calls, tool_calls=summarize_usage(messages)
+    final=messages[-1]
+    #确保回答是str
+    answer=final.content if isinstance(final.content,str) else str(final.content)
     return AgentRunResult(
         question=question,
         answer=answer,
@@ -70,5 +63,23 @@ def run_agent(question: str) -> AgentRunResult:
         tool_calls=tool_calls,
         duration_ms=duration_ms,
     )
+def run_agent(question: str) -> AgentRunResult:
+    """同步跑一轮 Agent 任务，返回结构化结果。
+    同步"""
+    started = time.perf_counter()
+    state = get_agent().invoke({"messages": [{"role": "user", "content": question}]})
+    duration_ms = int((time.perf_counter() - started) * 1000)
+
+    return build_result(question, list(state["messages"]), duration_ms)
+
+
+async def async_run_agent(question: str) -> AgentRunResult:
+    """异步"""
+    started = time.perf_counter()
+    state = await get_agent().ainvoke({"messages": [{"role": "user", "content": question}]})
+    duration_ms = int((time.perf_counter() - started) * 1000)
+    return build_result(question, list(state["messages"]), duration_ms)
+
+
 
 

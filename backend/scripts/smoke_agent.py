@@ -31,6 +31,7 @@ def main() -> int:
             print(f"     {message.name} 返回: {message.content}")
         else:
             print(f"     {message.content}")
+        print(f"model = {settings.llm_model} | base = {settings.llm_base_url}")
 
     final = result["messages"][-1]
     print("\n" + "=" * 70)

@@ -1,10 +1,15 @@
 """Agent 的结构测试与统计测试,不调用真实模型。"""
 
 import pytest
-from langchain_core.messages import AIMessage
 
-from backend.app.agent.runner import summarize_usage
 from backend.app.core.settings import get_settings
+import asyncio
+
+from langchain_core.messages import AIMessage, HumanMessage
+
+from backend.app.agent import runner as runner_mod
+from backend.app.agent.runner import AgentRunResult, build_result, summarize_usage
+
 
 
 def test_summarize_usage_sums_multiple_model_calls() -> None:
@@ -40,3 +45,33 @@ def test_agent_graph_has_model_and_tools_nodes() -> None:
 
     assert "model" in nodes
     assert "tools" in nodes
+
+def test_build_result_returns_dataclass() -> None:
+
+    messages = [
+        HumanMessage(content="现在几点？"),
+        AIMessage(
+            content="现在 10 点。",
+            usage_metadata={"input_tokens": 7, "output_tokens": 5, "total_tokens": 12},
+        ),
+    ]
+
+    result = build_result("现在几点？", messages, 42)
+
+    assert isinstance(result, AgentRunResult)
+    assert result.answer == "现在 10 点。"
+    assert result.total_tokens == 12
+    assert result.duration_ms == 42
+
+
+def test_async_run_agent_uses_ainvoke(monkeypatch) -> None:
+
+    class FakeGraph:
+        async def ainvoke(self, payload):
+            return {"messages": [HumanMessage(content="hi"), AIMessage(content="ok")]}
+
+    monkeypatch.setattr(runner_mod, "get_agent", lambda: FakeGraph())
+
+    result = asyncio.run(runner_mod.async_run_agent("hi"))
+
+    assert result.answer == "ok"

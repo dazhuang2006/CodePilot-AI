@@ -10,12 +10,13 @@ class MissingLLMConfigError(RuntimeError):
 @lru_cache
 def get_chat_model():
     settings=get_settings()
-    if settings.llm_api_key is None:
-        raise MissingLLMConfigError("没有写密钥")
+    if not settings.llm_configured:
+        raise MissingLLMConfigError(
+            "未配置 CODEPILOT_LLM_API_KEY，请在项目根目录 .env 中设置后重启进程"
+        )
 
     return init_chat_model(
         settings.llm_model,
-        model_provider=settings.llm_provider,
         base_url=settings.llm_base_url,
         api_key=settings.llm_api_key.get_secret_value(),
         temperature=settings.llm_temperature,
