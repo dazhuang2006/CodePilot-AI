@@ -14,10 +14,11 @@ logger=logging.getLogger(__name__)
 router=APIRouter(tags=["agent"])
 
 class AgentRequest(BaseModel):
-    question:str=Field(
-        min_length=1,
-        max_length=4000,
-        description="用户问题"
+    question: str = Field(min_length=1, max_length=4000, description="用户的开发需求或问题")
+    workspace: str | None = Field(
+        default=None,
+        max_length=500,
+        description="要分析的仓库目录（相对或绝对路径）；省略时用服务端默认工作区",
     )
 
 class AgentUsage(BaseModel):
@@ -38,7 +39,7 @@ async def run_agent_endpoint(payload: AgentRequest)->AgentResponse:
 
     try:
         result = await asyncio.wait_for(
-            async_run_agent(payload.question),
+            async_run_agent(payload.question, payload.workspace),
             timeout=settings.agent_run_timeout_seconds,
         )
     except asyncio.TimeoutError:

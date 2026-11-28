@@ -1,9 +1,11 @@
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 from langchain_core.messages import AIMessage, BaseMessage
 
 from backend.app.agent.agent import get_agent
+from backend.app.agent.workspace import use_workspace
 
 @dataclass(frozen=True)
 #初始化后不允许更改，防止运行中有人修改
@@ -63,22 +65,44 @@ def build_result(question:str,messages:list[BaseMessage],duration_ms:int) -> Age
         tool_calls=tool_calls,
         duration_ms=duration_ms,
     )
-def run_agent(question: str) -> AgentRunResult:
-    """同步跑一轮 Agent 任务，返回结构化结果。
-    同步"""
+def _run_sync(question: str) -> AgentRunResult:
+    """真正执行一轮任务，不含工作区切换。"""
     started = time.perf_counter()
     state = get_agent().invoke({"messages": [{"role": "user", "content": question}]})
     duration_ms = int((time.perf_counter() - started) * 1000)
-
     return build_result(question, list(state["messages"]), duration_ms)
 
 
-async def async_run_agent(question: str) -> AgentRunResult:
-    """异步"""
+def run_agent(question: str, workspace: str | Path | None = None) -> AgentRunResult:
+    """同步跑一轮 Agent 任务。
+
+    workspace 为空时使用配置里的默认工作区；指定时只影响本次调用，
+    退出后自动恢复，不影响同一进程里的其它任务。
+    """
+    if workspace is None:
+        return _run_sync(question)
+    with use_workspace(workspace):
+        return _run_sync(question)
+
+
+async def _run_async(question: str) -> AgentRunResult:
+    """真正执行一轮任务（异步），不含工作区切换。"""
     started = time.perf_counter()
     state = await get_agent().ainvoke({"messages": [{"role": "user", "content": question}]})
     duration_ms = int((time.perf_counter() - started) * 1000)
     return build_result(question, list(state["messages"]), duration_ms)
+
+
+async def async_run_agent(question: str, workspace: str | Path | None = None) -> AgentRunResult:
+    """异步跑一轮 Agent 任务。
+
+    `with` 包住 `await` 是安全的：ContextVar 的 token 在同一协程内恢复，
+    并发任务之间互不干扰。
+    """
+    if workspace is None:
+        return await _run_async(question)
+    with use_workspace(workspace):
+        return await _run_async(question)
 
 
 

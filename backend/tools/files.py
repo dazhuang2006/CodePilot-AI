@@ -4,6 +4,7 @@ from pathlib import Path
 
 from langchain_core.tools import tool
 
+from backend.app.agent.workspace import current_workspace
 from backend.app.core.settings import get_settings
 
 logger=logging.getLogger(__name__)
@@ -32,7 +33,7 @@ def is_sensitive(relative: Path) -> bool:
 def resolve_workspace_path(raw:str)->Path:
     settings=get_settings()
     #拿到工作路径
-    root=Path(settings.agent_workspace_root).resolve()
+    root=current_workspace()
     candidate=Path(raw)
     #拿到绝对路径
     resolved=(candidate if candidate.is_absolute() else root / candidate).resolve()

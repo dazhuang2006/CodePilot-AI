@@ -24,7 +24,8 @@ def _fake_result(question: str) -> AgentRunResult:
 
 
 def test_agent_endpoint_returns_answer(monkeypatch) -> None:
-    async def fake_arun(question: str) -> AgentRunResult:
+    # 签名必须和路由调用处一致：route 现在会传 (question, workspace)
+    async def fake_arun(question: str, workspace: str | None = None) -> AgentRunResult:
         return _fake_result(question)
 
     monkeypatch.setattr(agent_route, "async_run_agent", fake_arun)
@@ -34,6 +35,21 @@ def test_agent_endpoint_returns_answer(monkeypatch) -> None:
     body = response.json()
     assert body["answer"] == "好的"
     assert body["usage"]["total_tokens"] == 3
+
+
+def test_agent_endpoint_forwards_workspace(monkeypatch) -> None:
+    """workspace 字段必须透传到 runner，否则会静默分析错仓库。"""
+    captured: dict[str, str | None] = {}
+
+    async def fake_arun(question: str, workspace: str | None = None) -> AgentRunResult:
+        captured["workspace"] = workspace
+        return _fake_result(question)
+
+    monkeypatch.setattr(agent_route, "async_run_agent", fake_arun)
+    response = client.post("/api/agent", json={"question": "看一下", "workspace": "workspaces/demo"})
+
+    assert response.status_code == 200
+    assert captured["workspace"] == "workspaces/demo"
 
 
 def test_agent_endpoint_rejects_empty_question() -> None:

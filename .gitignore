@@ -32,6 +32,7 @@ runs/
 *.db
 *.sqlite
 *.sqlite3
+workspaces/        # 被分析的第三方仓库，clone 下来的，不入库
 
 # ---- 前端（Vue 3 / Vite，后期启用）----
 node_modules/

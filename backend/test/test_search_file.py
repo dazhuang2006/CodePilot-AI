@@ -2,6 +2,7 @@
 
 import pytest
 
+from backend.app.agent import workspace as workspace_mod
 from backend.tools import files as files_mod
 from backend.tools import search as search_mod
 from backend.tools.search import list_dir, search_code
@@ -23,6 +24,9 @@ def workspace(tmp_path, monkeypatch):
         agent_tool_max_list_entries = 3
         agent_tool_max_search_results = 10
 
+    # 工作区来自 current_workspace()；files_mod / search_mod 的 get_settings
+    # 仍然用于读取条目数与结果数上限。
+    monkeypatch.setattr(workspace_mod, "get_settings", lambda: FakeSettings())
     monkeypatch.setattr(files_mod, "get_settings", lambda: FakeSettings())
     monkeypatch.setattr(search_mod, "get_settings", lambda: FakeSettings())
     return root

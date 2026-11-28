@@ -9,6 +9,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from backend.app.agent import runner as runner_mod
 from backend.app.agent.runner import AgentRunResult, build_result, summarize_usage
+from backend.app.agent.workspace import current_workspace
 
 
 
@@ -75,3 +76,38 @@ def test_async_run_agent_uses_ainvoke(monkeypatch) -> None:
     result = asyncio.run(runner_mod.async_run_agent("hi"))
 
     assert result.answer == "ok"
+
+
+def test_run_agent_switches_workspace_for_one_call_only(monkeypatch, tmp_path) -> None:
+    """传入 workspace 时，执行期间工具看到的根目录必须是它；执行完要恢复。"""
+
+    seen: dict[str, object] = {}
+
+    class FakeGraph:
+        def invoke(self, payload):
+            seen["workspace"] = current_workspace()
+            return {"messages": [HumanMessage(content="hi"), AIMessage(content="ok")]}
+
+    monkeypatch.setattr(runner_mod, "get_agent", lambda: FakeGraph())
+    before = current_workspace()
+
+    result = runner_mod.run_agent("hi", tmp_path)
+
+    assert result.answer == "ok"
+    assert seen["workspace"] == tmp_path.resolve()
+    assert current_workspace() == before          # 出了 with 必须恢复
+
+
+def test_async_run_agent_switches_workspace(monkeypatch, tmp_path) -> None:
+    seen: dict[str, object] = {}
+
+    class FakeGraph:
+        async def ainvoke(self, payload):
+            seen["workspace"] = current_workspace()
+            return {"messages": [HumanMessage(content="hi"), AIMessage(content="ok")]}
+
+    monkeypatch.setattr(runner_mod, "get_agent", lambda: FakeGraph())
+
+    asyncio.run(runner_mod.async_run_agent("hi", tmp_path))
+
+    assert seen["workspace"] == tmp_path.resolve()

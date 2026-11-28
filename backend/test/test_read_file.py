@@ -8,6 +8,7 @@ import os
 
 import pytest
 
+from backend.app.agent import workspace as workspace_mod
 from backend.tools import files as files_mod
 from backend.tools.files import read_file
 
@@ -30,6 +31,9 @@ def workspace(tmp_path, monkeypatch):
         agent_tool_max_read_bytes = 200
         agent_tool_max_read_lines = 2
 
+    # 工具的工作区来自 current_workspace()，所以这里要打在它读配置的那一层；
+    # files_mod 的 get_settings 仍然用于读取大小/行数上限，两个都要给。
+    monkeypatch.setattr(workspace_mod, "get_settings", lambda: FakeSettings())
     monkeypatch.setattr(files_mod, "get_settings", lambda: FakeSettings())
     return root, outside
 
