@@ -44,6 +44,13 @@ class Settings(BaseSettings):
     agent_workspace_root:Path = PROJECT_ROOT
     agent_tool_max_read_bytes: int = 64_000
     agent_tool_max_read_lines: int =2_000
+    # ---- GitHub ----
+    github_token: SecretStr | None = None
+    agent_clone_dir: Path = PROJECT_ROOT / "workspaces"
+    agent_clone_timeout_seconds: float = 120.0
+
+    agent_tool_exec_timeout_seconds: float = 120.0
+    agent_tool_exec_max_output_chars: int = 6_000
 
 
     @property

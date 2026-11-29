@@ -9,6 +9,8 @@ DEFAULT_QUESTION = "现在几点了？先调用工具确认，再用一句话告
 
 
 def main() -> int:
+    args = [a for a in sys.argv[1:] if not a.startswith("--workspace=")]
+    workspace = next((a.split("=", 1)[1] for a in sys.argv[1:] if a.startswith("--workspace=")), None)
     question = " ".join(sys.argv[1:]).strip() or DEFAULT_QUESTION
     settings = get_settings()
 
@@ -36,6 +38,7 @@ def main() -> int:
         f"tokens in={result.input_tokens} out={result.output_tokens} total={result.total_tokens} | "
         f"{result.duration_ms} ms"
     )
+    result = run_agent(question, workspace)
     return 0
 
 

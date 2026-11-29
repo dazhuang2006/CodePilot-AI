@@ -95,7 +95,7 @@ def search_code(pattern: str, glob: str = "**/*") -> str:
     """在文件内容中按正则搜索，返回 "文件:行号: 内容" 的匹配列表。
 
     Args:
-        pattern: Python 正则表达式，例如 "def create_app" 或 "TODO|FIXME"。
+        pattern: Python 正则表达式，例如 "def create_app"
         glob: 限定文件范围的通配符，例如 "**/*.py"；默认搜索所有文本文件。
     """
     settings = get_settings()

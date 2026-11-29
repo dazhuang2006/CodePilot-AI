@@ -1,9 +1,11 @@
 import asyncio
 import logging
+from pathlib import Path
 
 from fastapi import APIRouter,HTTPException
 from pydantic import BaseModel,Field
 
+from backend.app.agent.github import GitHubError,clone, parse_url
 from backend.app.core.llm import MissingLLMConfigError
 from backend.app.core.settings import get_settings
 from backend.app.agent.runner import async_run_agent
@@ -19,6 +21,11 @@ class AgentRequest(BaseModel):
         default=None,
         max_length=500,
         description="要分析的仓库目录（相对或绝对路径）；省略时用服务端默认工作区",
+    )
+    repo: str | None = Field(
+        default=None,
+        max_length=300,
+        description="GitHub 仓库地址，例：https://github.com/pallets/itsdangerous",
     )
 
 class AgentUsage(BaseModel):
@@ -38,10 +45,20 @@ async def run_agent_endpoint(payload: AgentRequest)->AgentResponse:
     settings=get_settings()
 
     try:
+        workspace=payload.workspace
+        if payload.repo:
+            repo = parse_url(payload.repo)
+            dest = Path(settings.agent_clone_dir) / repo.name
+            # 已经克隆过就复用，避免每次请求都重新下载
+            workspace = str(dest if dest.is_dir() else clone(repo, dest))
+
+
         result = await asyncio.wait_for(
-            async_run_agent(payload.question, payload.workspace),
+            async_run_agent(payload.question, workspace),
             timeout=settings.agent_run_timeout_seconds,
         )
+    except GitHubError as exc:
+        raise HTTPException(status_code=400, detail=f"仓库地址或克隆失败: {exc}")
     except asyncio.TimeoutError:
         raise HTTPException(
             status_code=504,
