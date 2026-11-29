@@ -1,0 +1,38 @@
+[project]
+name = "codepilot-ai"
+version = "0.1.0"
+description = "CodePilot AI：自主软件工程智能体"
+requires-python = ">=3.11"
+
+# 只声明直接依赖；具体版本由 requirements.lock 固定
+dependencies = [
+    "langchain>=1.2,<2",
+    "langchain-core>=1.2,<2",
+    "langchain-deepseek>=1.0,<2",   # init_chat_model(model_provider="deepseek") 靠它
+    "langgraph>=1.1,<2",            # create_agent 返回的就是 LangGraph 图
+    "fastapi>=0.135,<1",
+    "uvicorn[standard]>=0.46,<1",   # 只通过命令行使用，不在代码里 import
+    "pydantic>=2.12,<3",
+    "pydantic-settings>=2.12,<3",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9.0,<10",
+    "httpx>=0.28,<1",               # fastapi.testclient 依赖它
+]
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+# backend/ 没有 __init__.py，是命名空间包，必须开 namespaces
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["backend*"]
+namespaces = true
+
+[tool.pytest.ini_options]
+testpaths = ["backend/test"]
+pythonpath = ["."]
+addopts = "-q"

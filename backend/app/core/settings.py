@@ -58,8 +58,16 @@ class Settings(BaseSettings):
     agent_clone_dir: Path = PROJECT_ROOT / "workspaces"
     agent_clone_timeout_seconds: float = 120.0
 
+    # ---- 执行与沙箱 ----
     agent_tool_exec_timeout_seconds: float = 120.0
     agent_tool_exec_max_output_chars: int = 6_000
+
+    sandbox_enabled: bool = True                      # 走 Docker；设 false 回退宿主机
+    sandbox_image: str = "codepilot-sandbox:latest"
+    sandbox_memory: str = "512m"
+    sandbox_cpus: str = "1"
+    sandbox_pids_limit: int = 256
+    sandbox_timeout_seconds: float = 180.0
 
 
     @property

@@ -7,6 +7,7 @@ from backend.tools.exec import run_pytest
 
 
 class _Settings:
+    sandbox_enabled = False                     # 这批测试验证宿主机路径
     agent_tool_exec_timeout_seconds = 5
     agent_tool_exec_max_output_chars = 40
 
@@ -109,3 +110,44 @@ def test_flat_layout_has_no_pythonpath(tmp_path) -> None:
     env = exec_mod._test_env(tmp_path)
 
     assert "PYTHONPATH" not in env
+
+
+def test_uses_sandbox_when_enabled(monkeypatch, tmp_path) -> None:
+    """沙箱开启时走 Docker，且结果里标注 engine=docker。"""
+    class Enabled(_Settings):
+        sandbox_enabled = True
+
+    class Completed:
+        returncode = 0
+        stdout = "7 passed"
+        stderr = ""
+
+    calls: dict[str, list[str]] = {}
+
+    def fake_sandbox(command, root):
+        calls["command"] = command
+        return Completed()
+
+    monkeypatch.setattr(exec_mod, "get_settings", lambda: Enabled())
+    monkeypatch.setattr(exec_mod, "current_workspace", lambda: tmp_path)
+    monkeypatch.setattr(exec_mod, "run_in_sandbox", fake_sandbox)
+
+    result = run_pytest.invoke({"pytest_args": "tests/test_page.py"})
+
+    assert result.startswith("exit_code=0 (engine=docker)")
+    assert calls["command"][:2] == ["python", "-m"]
+    assert "tests/test_page.py" in calls["command"]
+
+
+def test_reports_sandbox_error(monkeypatch, tmp_path) -> None:
+    class Enabled(_Settings):
+        sandbox_enabled = True
+
+    def boom(command, root):
+        raise exec_mod.SandboxError("Docker 不可用")
+
+    monkeypatch.setattr(exec_mod, "get_settings", lambda: Enabled())
+    monkeypatch.setattr(exec_mod, "current_workspace", lambda: tmp_path)
+    monkeypatch.setattr(exec_mod, "run_in_sandbox", boom)
+
+    assert run_pytest.invoke({}).startswith("ERROR: Docker 不可用")
