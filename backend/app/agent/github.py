@@ -142,9 +142,27 @@ def diff_stat(repo_dir: Path) -> str:
 
 
 def full_diff(repo_dir: Path, limit: int = 8000) -> str:
-    """未提交的完整改动（先 add，新增文件才会出现在 diff 里）。"""
-    _git(["add", "-A"], repo_dir)
-    out = _git(["diff", "--cached"], repo_dir)
+    """未提交的完整改动，且**不改变仓库状态**。
+
+    以前的实现先 `git add -A` 再 `git diff --cached`，好处是新增文件能进 diff，
+    代价是一次"查看"把改动变成了暂存态——下游 commit 容易连带提交不相关的东西。
+    现在拆成三段只读查询：已暂存、未暂存、未跟踪（未跟踪只列文件名，不伪造 diff）。
+    """
+    parts: list[str] = []
+
+    staged = _git(["diff", "--cached"], repo_dir)
+    if staged:
+        parts.append(staged)
+
+    unstaged = _git(["diff"], repo_dir)
+    if unstaged:
+        parts.append(unstaged)
+
+    untracked = _git(["ls-files", "--others", "--exclude-standard"], repo_dir)
+    if untracked:
+        parts.append("未跟踪的新文件（尚未加入版本控制）:\n" + untracked)
+
+    out = "\n".join(parts).strip()
     if len(out) > limit:
         return out[:limit] + f"\n...（已截断，完整 {len(out)} 字符）"
     return out

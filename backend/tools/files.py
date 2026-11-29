@@ -1,5 +1,6 @@
 import fnmatch
 import logging
+import re
 from pathlib import Path
 
 from langchain_core.tools import tool
@@ -9,7 +10,11 @@ from backend.app.core.settings import get_settings
 
 logger=logging.getLogger(__name__)
 
+#大文件索引
+_STRUCTURE_RE = re.compile(r"^\s*(?:async\s+def|def|class)\s+\w+|^(?:from\s+\S+\s+import|import\s+\S+)")
 
+# 超过这个大小就不整篇读入（行数统计会退化为"按截断内容估算"）
+_MAX_FULL_READ_BYTES = 2 * 1024 * 1024
 
 # 匹配文件名，大小写不敏感
 _SENSITIVE_PATTERNS = (".env", ".env.*", "*.pem", "*.key", "*.pfx", "id_rsa*", "credentials*")
@@ -86,8 +91,17 @@ def read_file(path:str,start_line:int =1,end_line: int | None = None):
     #二进制文件不支持，\x00一般只出现在二进制文件
     if b"\x00" in raw[:2048]:
         return f"ERROR: 二进制文件，无法按文本读取: {path}"
-    #解码，.splitlines排成列表
-    lines = raw.decode("utf-8", errors="replace").splitlines()
+
+    # 行数必须基于完整内容：只读前 limit_bytes 会让 total_lines 偏小，
+    # 概览阈值判断就失效了（大文件永远触发不了概览）。
+    # 2MB 以内整体读入；更大的文件退回截断内容，只保证能读，不保证行数准确。
+    if total_bytes <= _MAX_FULL_READ_BYTES:
+        try:
+            lines = resolved.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError as exc:
+            return f"ERROR: 读取失败: {exc}"
+    else:
+        lines = raw.decode("utf-8", errors="replace").splitlines()
     total_lines = len(lines)
     #起读位置大于总行数
     if start_line > total_lines:
@@ -95,6 +109,22 @@ def read_file(path:str,start_line:int =1,end_line: int | None = None):
 
     stop = total_lines if end_line is None else min(end_line, total_lines)
     selected = lines[start_line - 1: stop]
+
+    # 大文件且没指定范围：先给结构索引，避免整篇进上下文
+    threshold = settings.agent_tool_outline_threshold_lines
+    #用户没有设定截至，开始行在第一行，行数超过阈值
+    if end_line is None and start_line == 1 and total_lines > threshold:
+        outline = _structure_outline(lines)
+        header = (
+            f"文件 {path} 共 {total_lines} 行，超过 {threshold} 行的概览阈值。\n"
+            f"下面只列出 import 与 def/class 定义（共 {len(outline.splitlines())} 条）：\n"
+        )
+        footer = (
+            f"\n\n[提示] 需要具体实现时，用 start_line/end_line 读取，"
+            f"或先用 search_code 定位再读。"
+        )
+        body = outline[:get_settings()._MAX_OUTLINE_CHARS]
+        return header + body + footer
 
     truncated_lines = len(selected) > max_lines
     selected = selected[:max_lines]
@@ -119,3 +149,12 @@ def read_file(path:str,start_line:int =1,end_line: int | None = None):
         numbered += "\n\n[提示] " + "；".join(notes)
 
     return numbered
+
+
+def _structure_outline(lines: list[str]) -> str:
+    """抽出 import 与 def/class 定义行，作为大文件的结构索引。"""
+    entries = []
+    for number, line in enumerate(lines, start=1):
+        if _STRUCTURE_RE.match(line):
+            entries.append(f"{number:>5} | {line.rstrip()}")
+    return "\n".join(entries)

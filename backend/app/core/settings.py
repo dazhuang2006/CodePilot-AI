@@ -39,6 +39,15 @@ class Settings(BaseSettings):
     agent_run_timeout_seconds: float = 120.0  # 单次 HTTP 请求允许的最长执行时间
     agent_tool_max_list_entries: int = 200  # list_dir 最多返回的条目数
     agent_tool_max_search_results: int = 50  # search_code 最多返回的匹配数
+    agent_tool_outline_threshold_lines: int = 300  # 超过这个行数就先返回结构概览
+    _MAX_OUTLINE_CHARS = 8000
+
+    # ---- 上下文管理 ----
+    # 注意：这个阈值必须高于"正常工作集"。设太低（比如 3000）会让模型每轮都在重读文件，
+    # 实测 token 反而涨到 1.8 倍并撞到调用次数上限。它是"接近上下文上限时的兜底"，不是日常优化。
+    agent_context_trigger_tokens: int = 60_000   # 输入 token 超过它才清理旧工具结果
+    agent_context_keep_tool_results: int = 4     # 保留最近几条工具结果
+    agent_context_placeholder: str = "[已清理：旧工具结果被压缩以节省上下文]"
 
     #工具传入限制，工作区
     agent_workspace_root:Path = PROJECT_ROOT

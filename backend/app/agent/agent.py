@@ -1,7 +1,12 @@
 from functools import lru_cache
 
 from langchain.agents import create_agent
-from langchain.agents.middleware import ModelCallLimitMiddleware, ToolCallLimitMiddleware
+from langchain.agents.middleware import (
+    ClearToolUsesEdit,
+    ContextEditingMiddleware,
+    ModelCallLimitMiddleware,
+    ToolCallLimitMiddleware,
+)
 from langgraph.graph.state import CompiledStateGraph
 
 from backend.app.core.llm import get_chat_model
@@ -15,6 +20,26 @@ SYSTEM_PROMPT = """你是 CodePilot AI，一个软件工程智能体。
 2. 调用工具前，先用一句话说明你要做什么。
 3. 回答简洁，直接给结论，不重复用户的问题。
 """
+
+
+def build_context_middleware(settings) -> ContextEditingMiddleware:
+    """上下文管理：输入 token 超过阈值时，清理较旧的工具结果。
+
+
+    """
+    return ContextEditingMiddleware(
+        edits=[
+            ClearToolUsesEdit(
+                trigger=settings.agent_context_trigger_tokens,
+                keep=settings.agent_context_keep_tool_results,
+                clear_tool_inputs=False,   # 参数的占用远小于结果，留着有助于理解来龙去脉
+                placeholder=settings.agent_context_placeholder,
+            )
+        ],
+        token_count_method="approximate",
+    )
+
+
 @lru_cache
 def get_agent()->CompiledStateGraph:
     settings=get_settings()
@@ -26,5 +51,7 @@ def get_agent()->CompiledStateGraph:
             # 熔断：单轮任务内模型/工具调用次数上限，防止死循环烧钱,配置信息在settings
             ModelCallLimitMiddleware(run_limit=settings.agent_max_model_calls),
             ToolCallLimitMiddleware(run_limit=settings.agent_max_tool_calls),
+            # 上下文：历史太长时压缩旧工具结果，避免每轮重发全部历史
+            build_context_middleware(settings),
         ],
     )
