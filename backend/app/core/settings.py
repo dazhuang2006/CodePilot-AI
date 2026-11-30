@@ -61,6 +61,10 @@ class Settings(BaseSettings):
     # ---- 执行与沙箱 ----
     agent_tool_exec_timeout_seconds: float = 120.0
     agent_tool_exec_max_output_chars: int = 6_000
+    # ---- 审批与审计 ----
+    agent_approval_mode: str = "auto"          # auto | cli | deny
+    agent_audit_enabled: bool = True
+    agent_audit_dir: Path = PROJECT_ROOT / "logs"
 
     sandbox_enabled: bool = True                      # 走 Docker；设 false 回退宿主机
     sandbox_image: str = "codepilot-sandbox:latest"

@@ -9,10 +9,12 @@ from langchain.agents.middleware import (
 )
 from langgraph.graph.state import CompiledStateGraph
 
+
 from backend.app.core.llm import get_chat_model
 from backend.app.core.settings import get_settings
 from backend.tools import TOOLS_AGENT
-
+from backend.app.agent.approval import ApprovalMiddleware
+from backend.app.agent.audit import AuditMiddleware
 SYSTEM_PROMPT = """你是 CodePilot AI，一个软件工程智能体。
 
 工作原则：
@@ -20,7 +22,6 @@ SYSTEM_PROMPT = """你是 CodePilot AI，一个软件工程智能体。
 2. 调用工具前，先用一句话说明你要做什么。
 3. 回答简洁，直接给结论，不重复用户的问题。
 """
-
 
 def build_context_middleware(settings) -> ContextEditingMiddleware:
     """上下文管理：输入 token 超过阈值时，清理较旧的工具结果。
@@ -48,6 +49,9 @@ def get_agent()->CompiledStateGraph:
         tools=TOOLS_AGENT,
         system_prompt=SYSTEM_PROMPT,
         middleware=[
+            # 顺序 = 嵌套顺序：先记审计，再判审批，最后才是限流与上下文
+            AuditMiddleware(),
+            ApprovalMiddleware(),
             # 熔断：单轮任务内模型/工具调用次数上限，防止死循环烧钱,配置信息在settings
             ModelCallLimitMiddleware(run_limit=settings.agent_max_model_calls),
             ToolCallLimitMiddleware(run_limit=settings.agent_max_tool_calls),
