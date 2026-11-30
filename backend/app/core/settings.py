@@ -65,6 +65,10 @@ class Settings(BaseSettings):
     agent_approval_mode: str = "auto"          # auto | cli | deny
     agent_audit_enabled: bool = True
     agent_audit_dir: Path = PROJECT_ROOT / "logs"
+    # ---- 持久化 ----
+    checkpoint_enabled: bool = True
+    checkpoint_db_path: Path = PROJECT_ROOT / "data" / "checkpoints.sqlite3"
+    
 
     sandbox_enabled: bool = True                      # 走 Docker；设 false 回退宿主机
     sandbox_image: str = "codepilot-sandbox:latest"

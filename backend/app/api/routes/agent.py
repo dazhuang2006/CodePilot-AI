@@ -27,6 +27,10 @@ class AgentRequest(BaseModel):
         max_length=300,
         description="GitHub 仓库地址，例：https://github.com/pallets/itsdangerous",
     )
+    thread_id: str | None = Field(
+        default=None, max_length=64,
+        description="会话标识；不填则新建一个，多轮对话要把返回的 thread_id 带回来",
+    )
 
 class AgentUsage(BaseModel):
     model_calls: int
@@ -36,9 +40,11 @@ class AgentUsage(BaseModel):
     total_tokens: int
     duration_ms: int
 
+
 class AgentResponse(BaseModel):
-    answer:str
-    usage:AgentUsage
+    answer: str
+    thread_id: str
+    usage: AgentUsage
 
 @router.post("/agent",response_model=AgentResponse,summary="agent执行一轮")
 async def run_agent_endpoint(payload: AgentRequest)->AgentResponse:
@@ -53,8 +59,9 @@ async def run_agent_endpoint(payload: AgentRequest)->AgentResponse:
             workspace = str(dest if dest.is_dir() else clone(repo, dest))
 
 
+
         result = await asyncio.wait_for(
-            async_run_agent(payload.question, workspace),
+            async_run_agent(payload.question, workspace, payload.thread_id),
             timeout=settings.agent_run_timeout_seconds,
         )
     except GitHubError as exc:
@@ -73,6 +80,7 @@ async def run_agent_endpoint(payload: AgentRequest)->AgentResponse:
         raise HTTPException(status_code=502, detail="Agent 执行失败，请查看服务端日志")
     return AgentResponse(
         answer=result.answer,
+        thread_id=result.thread_id,
         usage=AgentUsage(
             model_calls=result.model_calls,
             tool_calls=result.tool_calls,

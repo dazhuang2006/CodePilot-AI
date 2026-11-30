@@ -77,10 +77,10 @@ def validate_command(command:str)->list[str]:
 
 @tool(parse_docstring=True)
 def run_command(command:str)->str:
-    """执行命令
+    """在工作区内执行一条受限命令（Docker 沙箱、断网）。
+
     Args:
-        command: 单条命令，例如 "git status"、"git diff --stat"、"pytest -q"、"ruff check ."。
-            不支持管道、重定向、命令替换；只允许白名单内的命令。
+        command: 单条命令，例如 "git status"、"pytest -q"、"ruff check ."。不支持管道、重定向与命令替换。
     """
     settings=get_settings()
     try:
@@ -91,8 +91,9 @@ def run_command(command:str)->str:
     if settings.sandbox_enabled:
         try:
             completed=run_in_sandbox(argv,root)
-        except CommandNotAllowed as exc:
+        except SandboxError as exc:
             return f"ERROR:{exc}"
+        engine = "docker"
     else:
         try:
             completed = subprocess.run(

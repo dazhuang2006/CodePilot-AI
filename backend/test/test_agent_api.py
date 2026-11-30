@@ -9,7 +9,7 @@ from backend.app.main import app
 client = TestClient(app)
 
 
-def _fake_result(question: str) -> AgentRunResult:
+def _fake_result(question: str, thread_id: str = "") -> AgentRunResult:
     return AgentRunResult(
         question=question,
         answer="好的",
@@ -20,13 +20,16 @@ def _fake_result(question: str) -> AgentRunResult:
         model_calls=1,
         tool_calls=0,
         duration_ms=5,
+        thread_id=thread_id,
     )
 
 
 def test_agent_endpoint_returns_answer(monkeypatch) -> None:
-    # 签名必须和路由调用处一致：route 现在会传 (question, workspace)
-    async def fake_arun(question: str, workspace: str | None = None) -> AgentRunResult:
-        return _fake_result(question)
+    # 签名必须和路由调用处一致：route 现在会传 (question, workspace, thread_id)
+    async def fake_arun(
+        question: str, workspace: str | None = None, thread_id: str | None = None
+    ) -> AgentRunResult:
+        return _fake_result(question, thread_id or "")
 
     monkeypatch.setattr(agent_route, "async_run_agent", fake_arun)
     response = client.post("/api/agent", json={"question": "你好"})
@@ -35,13 +38,16 @@ def test_agent_endpoint_returns_answer(monkeypatch) -> None:
     body = response.json()
     assert body["answer"] == "好的"
     assert body["usage"]["total_tokens"] == 3
+    assert body["thread_id"] == ""
 
 
 def test_agent_endpoint_forwards_workspace(monkeypatch) -> None:
     """workspace 字段必须透传到 runner，否则会静默分析错仓库。"""
     captured: dict[str, str | None] = {}
 
-    async def fake_arun(question: str, workspace: str | None = None) -> AgentRunResult:
+    async def fake_arun(
+        question: str, workspace: str | None = None, thread_id: str | None = None
+    ) -> AgentRunResult:
         captured["workspace"] = workspace
         return _fake_result(question)
 
@@ -50,6 +56,24 @@ def test_agent_endpoint_forwards_workspace(monkeypatch) -> None:
 
     assert response.status_code == 200
     assert captured["workspace"] == "workspaces/demo"
+
+
+def test_agent_endpoint_forwards_thread_id(monkeypatch) -> None:
+    """多轮对话靠 thread_id 串起来，必须原样透传并回给调用方。"""
+    captured: dict[str, str | None] = {}
+
+    async def fake_arun(
+        question: str, workspace: str | None = None, thread_id: str | None = None
+    ) -> AgentRunResult:
+        captured["thread_id"] = thread_id
+        return _fake_result(question, thread_id or "")
+
+    monkeypatch.setattr(agent_route, "async_run_agent", fake_arun)
+    response = client.post("/api/agent", json={"question": "继续说", "thread_id": "t-42"})
+
+    assert response.status_code == 200
+    assert captured["thread_id"] == "t-42"
+    assert response.json()["thread_id"] == "t-42"
 
 
 def test_agent_endpoint_rejects_empty_question() -> None:

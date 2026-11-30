@@ -9,7 +9,7 @@ from langchain.agents.middleware import (
 )
 from langgraph.graph.state import CompiledStateGraph
 
-
+from backend.app.agent.persistence import get_checkpointer
 from backend.app.core.llm import get_chat_model
 from backend.app.core.settings import get_settings
 from backend.tools import TOOLS_AGENT
@@ -44,10 +44,12 @@ def build_context_middleware(settings) -> ContextEditingMiddleware:
 @lru_cache
 def get_agent()->CompiledStateGraph:
     settings=get_settings()
+    checkpointer = get_checkpointer() if settings.checkpoint_enabled else None
     return create_agent(
         model=get_chat_model(),
         tools=TOOLS_AGENT,
         system_prompt=SYSTEM_PROMPT,
+        checkpointer=checkpointer,
         middleware=[
             # 顺序 = 嵌套顺序：先记审计，再判审批，最后才是限流与上下文
             AuditMiddleware(),

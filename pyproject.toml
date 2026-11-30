@@ -10,6 +10,7 @@ dependencies = [
     "langchain-core>=1.2,<2",
     "langchain-deepseek>=1.0,<2",   # init_chat_model(model_provider="deepseek") 靠它
     "langgraph>=1.1,<2",            # create_agent 返回的就是 LangGraph 图
+    "langgraph-checkpoint-sqlite>=3.1,<4",   # 会话持久化（SQLite checkpointer）
     "fastapi>=0.135,<1",
     "uvicorn[standard]>=0.46,<1",   # 只通过命令行使用，不在代码里 import
     "pydantic>=2.12,<3",
