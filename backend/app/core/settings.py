@@ -57,6 +57,7 @@ class Settings(BaseSettings):
     github_token: SecretStr | None = None
     agent_clone_dir: Path = PROJECT_ROOT / "workspaces"
     agent_clone_timeout_seconds: float = 120.0
+    agent_publish_enabled: bool = False #推送开关
 
     # ---- 执行与沙箱 ----
     agent_tool_exec_timeout_seconds: float = 120.0

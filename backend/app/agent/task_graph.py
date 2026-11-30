@@ -5,9 +5,13 @@ from typing import TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from backend.app.agent import github
+from backend.app.agent import publish as publish_mod
 from backend.app.agent.fix_loop import build_fix_graph
 from backend.app.agent.workspace import use_workspace
 from backend.app.core.settings import get_settings
+from langgraph.types import Command, interrupt
+
+from backend.app.agent.persistence import get_checkpointer
 
 class TaskState(TypedDict, total=False):
     # 输入
@@ -25,6 +29,13 @@ class TaskState(TypedDict, total=False):
     status: str
     history: list[str]
     fix_summary: str
+    # publish 产出
+    branch: str
+    pr_url: str
+    publish_note: str
+
+    approved: bool | None  # 审批结果；None 表示还没问
+
     # 最终结论
     summary: str
 
@@ -38,6 +49,38 @@ def _git(path: Path, *args: str) -> str:
     except OSError:
         return ""
     return completed.stdout.strip()
+
+
+def _default_branch(path: Path) -> str:
+    """从 origin/HEAD 推断默认分支，推断不出来就按 master。"""
+    ref = _git(path, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+    if "/" in ref:
+        return ref.split("/", 1)[1]
+    return "master"
+
+
+def _clean_clone(path: Path) -> str:
+    """把复用来的克隆恢复到"刚克隆完"的干净状态。
+
+    只在 workspace 位于 agent_clone_dir 下时才调用——用户自己的目录不能动。
+    fetch 失败不致命（离线也能用本地已有的 origin 引用重建）。
+    """
+    branch = _default_branch(path)
+    _git(path, "fetch", "origin", "--prune")
+
+    for args in (
+        ("checkout", "-f", branch),
+        ("reset", "--hard", f"origin/{branch}"),
+        ("clean", "-fd"),
+    ):
+        completed = subprocess.run(
+            ["git", *args], cwd=str(path), capture_output=True, text=True,
+            encoding="utf-8", errors="replace", check=False,
+        )
+        if completed.returncode != 0:
+            detail = (completed.stderr or completed.stdout).strip()[:200]
+            return f"清理失败（git {' '.join(args)}）：{detail}"
+    return f"已重置克隆到 origin/{branch}"
 
 def prepare_node(state:TaskState)->dict:
     settings=get_settings()
@@ -70,9 +113,13 @@ def prepare_node(state:TaskState)->dict:
         except github.GitHubError as exc:
             return {"status": "failed", "summary": f"克隆失败：{exc}",
                     "history": [*history, "准备失败"]}
+        note = f"已准备仓库 {repo.full}"
+    else:
+        # 复用旧克隆前必须清理：否则上次的分支、未提交改动、临时文件都会带进来
+        note = f"复用克隆 {repo.full}：{_clean_clone(dest)}"
 
     return {"workspace": str(dest), "base_commit": _git(dest, "rev-parse", "--short", "HEAD"),
-            "status": "pending", "history": [*history, f"已准备仓库 {repo.full}"]}
+            "status": "pending", "history": [*history, note]}
 def make_fix_node():
     """把修复子图包成一个节点，并在目标工作区里执行。"""
     fix_graph = build_fix_graph()
@@ -92,8 +139,10 @@ def summary_note(state:TaskState)->str:
     workspace = state.get("workspace", "")
     attempts = state.get("attempt", 0)
     fix_summary = state.get("fix_summary", "")
+    existing = state.get("summary", "")
     name = Path(workspace).name if workspace else "工作区"
-
+    if state.get("approved") is False:
+        return {"summary": f"已拒绝：{name} 未做任何修改"}
     if status == "passed":
         head = f"已在 {name} 修复（尝试 {attempts} 次）"
     elif attempts:
@@ -107,32 +156,136 @@ def summary_note(state:TaskState)->str:
         #如果有改动，添加摘要
         parts.append("改动统计：\n" + diff)
     if state.get("base_commit"):
+        if state.get("publish_note"):
+            parts.append(f"发布：{state['publish_note']}")
         parts.append(f"回滚点：git checkout -- .（基线 {state['base_commit']}）")
 
     return {"summary": "\n\n".join(p for p in parts if p)}
 
 #条件边
 def after_prepare(state: TaskState) -> str:
-    return "summarize" if state.get("status") == "failed" else "fix"
+    return "summarize" if state.get("status") == "failed" else "approve"
 
-def build_task_graph(fix_node=None):
+#审批
+def approval_node(state:TaskState)->str:
+    settings=get_settings()
+    history=list(state.get("history",[]))
+    if settings.agent_approval_mode !="interrupt":
+        return{"approved": True, "history": [*history, "跳过审批"]}
+    decision = interrupt({
+        "action": "modify_workspace",
+        "task": state.get("task"),
+        "workspace": state.get("workspace"),
+        "base_commit": state.get("base_commit"),
+    })
+    #isinstance如果这个decision是字典则返回approved后面的值，如果不是直接返回decision
+    approved = bool(decision.get("approved")) if isinstance(decision, dict) else bool(decision)
+    return{
+        "approved": approved,
+        "history":[*history,"审核通过" if approved else "审核拒绝"]
+    }
+
+def after_approval(state:TaskState)->str:
+    return "fix" if state.get("approved") else "summarize"
+
+
+def publish_node(state:TaskState)->str:
+    """把修复推送到GitHub"""
+    settings=get_settings()
+    history=list(state.get("history",[]))
+    if not settings.agent_publish_enabled:
+        return  {"publish_note": "未开启发布（CODEPILOT_AGENT_PUBLISH_ENABLED=false）",
+                "history": [*history, "跳过发布"]}
+    workspace=state.get("workspace")
+    if not workspace or state.get("status") != "passed":
+        return {"publish_note": "修复未通过，跳过发布",
+                "history": [*history, "跳过发布"]}
+    #提交分支命名用run_id，如果没有用fix
+    branch = f"codepilot/{state.get('run_id', 'fix')}"
+    #提交标题
+    title = f"fix: {str(state.get('task', '修复'))[:60]}"
+    try:
+        result = publish_mod.publish(
+            Path(workspace), branch, title=title, body=state.get("summary", "")
+        )
+    except Exception as exc:
+        return {"publish_note": f"发布失败：{exc}", "history": [*history, "发布失败"]}
+    if not result.get("pr_url"):
+        note = f"分支 {result['branch']}，{result.get('note', '没有改动')}"
+    else:
+        note = f"分支 {result['branch']} → PR {result['pr_url']}"
+    return {"branch": result.get("branch", branch),
+            "pr_url": result.get("pr_url", ""),
+            "publish_note": note,
+            "history": [*history, note]}
+
+def after_fix(state:TaskState)->str:
+    settings=get_settings()
+    if settings.agent_publish_enabled and state.get("status") == "passed":
+        return "publish"
+    return "summarize"
+
+
+def build_task_graph(fix_node=None, checkpointer=None):
     builder = StateGraph(TaskState)
     builder.add_node("prepare", prepare_node)
+    builder.add_node("approve", approval_node)
     builder.add_node("fix", fix_node or make_fix_node())
     builder.add_node("summarize", summary_note)
+    builder.add_node("publish", publish_node)
 
     builder.add_edge(START, "prepare")
-    builder.add_conditional_edges("prepare", after_prepare, {"fix": "fix", "summarize": "summarize"})
-    builder.add_edge("fix", "summarize")
+    builder.add_conditional_edges(
+        "prepare", after_prepare, {"approve": "approve", "summarize": "summarize"}
+    )
+    builder.add_conditional_edges(
+        "approve", after_approval, {"fix": "fix", "summarize": "summarize"}
+    )
+    builder.add_conditional_edges(
+        "fix", after_fix, {"publish": "publish", "summarize": "summarize"}
+    )
+    builder.add_edge("publish", "summarize")
     builder.add_edge("summarize", END)
-    return builder.compile()
+    return builder.compile(checkpointer=checkpointer)
 
-def run_task(task: str, repo: str | None = None, workspace: str | None = None,
-             run_id: str = "run") -> TaskState:
-    """对外入口：跑完整生命周期。"""
-    graph = build_task_graph()
+def run_task(
+    task: str,
+    repo: str | None = None,
+    workspace: str | None = None,
+    run_id: str = "run",
+    thread_id: str | None = None,
+) -> TaskState:
+    """跑完整生命周期。审批模式为 interrupt 时，返回里会带 "__interrupt__"。"""
+    graph = build_task_graph(checkpointer=get_checkpointer())
+    config = {"configurable": {"thread_id": thread_id or f"task-{run_id}"}}
     return graph.invoke({
         "task": task, "repo": repo, "workspace": workspace, "run_id": run_id,
-        "attempt": 0, "repeated": 0, "status": "pending", "history": [],
-    })
+        "attempt": 0, "repeated": 0, "status": "pending", "history": [], "approved": None,
+    }, config=config)
+
+
+def resume_task(decision: dict, thread_id: str) -> TaskState:
+    """恢复一个被 interrupt 暂停的任务。
+
+    decision 形如 {"approved": True} 或 {"approved": False, "reason": "..."}
+    """
+    graph = build_task_graph(checkpointer=get_checkpointer())
+    config = {"configurable": {"thread_id": thread_id}}
+    return graph.invoke(Command(resume=decision), config=config)
+
+def run_issue(issue_url: str, run_id: str = "issue", thread_id: str | None = None) -> TaskState:
+    """从 issue 链接开始：抓标题+正文 → 当任务描述 → 跑完整流程。"""
+    repo, number = github.parse_issue_url(issue_url)
+    issue = github.get_issue(repo, number)
+
+    title = str(issue.get("title", "")).strip()
+    body = str(issue.get("body") or "").strip()
+    task = f"{title}\n\n{body[:4000]}"          # 正文截断，避免把上下文塞爆
+
+    return run_task(
+        task,
+        repo=f"https://github.com/{repo.full}",
+        run_id=run_id,
+        thread_id=thread_id,
+    )
 

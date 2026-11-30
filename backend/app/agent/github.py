@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import re
 import subprocess
 from pathlib import Path
 import json
@@ -9,6 +10,18 @@ import urllib.request
 from backend.app.core.settings import get_settings
 
 API = "https://api.github.com"
+
+# 报错里可能带凭据：x-access-token:xxx@ 或裸 token
+_SECRET_RE = re.compile(
+    r"x-access-token:[^@\s]+@|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
+)
+
+
+def scrub(text: str) -> str:
+    """把文本里的 token / 凭据替换掉，避免进日志、进摘要、进对话。"""
+    return _SECRET_RE.sub("***", text)
+
+
 class GitHubError(RuntimeError):
     """GitHub 相关操作的统一异常。"""
 
@@ -74,13 +87,6 @@ def clone(repo: Repo, dest: Path) -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
     #获取最新一次提交
     r = subprocess.run(
-        ["git", "clone", "--depth", "1", repo.https, str(dest)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-    r = subprocess.run(
         ["git", "clone", "--depth", "1", "--no-recurse-submodules", repo.https, str(dest)],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
         timeout=get_settings().agent_clone_timeout_seconds,
@@ -103,7 +109,7 @@ def _git(args: list[str], cwd: Path) -> str:
         errors="replace",
     )
     if r.returncode != 0:
-        raise GitHubError(f"git {' '.join(args[:2])} 失败:\n{(r.stderr or r.stdout).strip()}")
+        raise GitHubError(f"git {' '.join(args[:2])} 失败:\n{scrub((r.stderr or r.stdout).strip())}")
     return r.stdout.strip()
 
 

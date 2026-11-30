@@ -10,6 +10,8 @@ from backend.app.agent.task_graph import build_task_graph, make_fix_node, prepar
 
 class _Settings:
     agent_clone_dir = None          # 每个测试用 tmp_path 覆盖
+    agent_approval_mode = "auto"    # 图里新增了审批节点，它会读这个字段
+    agent_publish_enabled = False   # 发布节点默认关闭
 
 
 @pytest.fixture(autouse=True)
@@ -93,6 +95,32 @@ def test_prepare_clones_repo(monkeypatch, _stub_settings) -> None:
 
     assert result["status"] == "pending"
     assert result["workspace"] == str(dest)
+
+
+def test_prepare_cleans_existing_clone(monkeypatch, _stub_settings) -> None:
+    """复用旧克隆时必须先清理，否则上次的分支和改动会带进这次任务。"""
+    dest = _stub_settings.agent_clone_dir / "demo"
+    dest.mkdir(parents=True)
+
+    calls: list[object] = []
+    monkeypatch.setattr(task_mod, "_clean_clone", lambda path: calls.append(path) or "已重置克隆到 origin/master")
+    monkeypatch.setattr(github_mod, "clone", lambda repo, target: (_ for _ in ()).throw(AssertionError("不该重新克隆")))
+
+    result = prepare_node({"repo": "https://github.com/owner/demo"})
+
+    assert result["status"] == "pending"
+    assert calls == [dest]
+    assert any("复用克隆" in line for line in result["history"])
+
+
+def test_clean_clone_reports_failure_on_non_git_dir(tmp_path) -> None:
+    result = task_mod._clean_clone(tmp_path)
+
+    assert "清理失败" in result
+
+
+def test_default_branch_falls_back_to_master(tmp_path) -> None:
+    assert task_mod._default_branch(tmp_path) == "master"
 
 
 def test_prepare_reports_clone_failure(monkeypatch) -> None:
