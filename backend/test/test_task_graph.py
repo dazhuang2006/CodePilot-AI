@@ -1,0 +1,193 @@
+"""任务生命周期图：准备分支、收尾文案、工作区切换（不联网）。"""
+
+import pytest
+
+from backend.app.agent import github as github_mod
+from backend.app.agent import task_graph as task_mod
+from backend.app.agent.workspace import current_workspace
+from backend.app.agent.task_graph import build_task_graph, make_fix_node, prepare_node
+
+
+class _Settings:
+    agent_clone_dir = None          # 每个测试用 tmp_path 覆盖
+
+
+@pytest.fixture(autouse=True)
+def _stub_settings(monkeypatch, tmp_path):
+    settings = _Settings()
+    settings.agent_clone_dir = tmp_path / "workspaces"
+    monkeypatch.setattr(task_mod, "get_settings", lambda: settings)
+    return settings
+
+
+def _fix_stub(status: str, attempts: int = 1, summary: str = "子图结论"):
+    """假修复节点：直接给出结论，不跑子图。"""
+    calls: list[dict] = []
+
+    def node(state):
+        calls.append(state)
+        return {
+            "status": status,
+            "attempt": attempts,
+            "fix_summary": summary,
+            "history": [*state.get("history", []), "fix"],
+        }
+
+    node.calls = calls          # 方便断言"有没有被调用"
+    return node
+
+
+def _invoke(graph, **overrides):
+    state = {
+        "task": "修好", "repo": None, "workspace": None, "run_id": "r",
+        "attempt": 0, "repeated": 0, "status": "pending", "history": [],
+    }
+    state.update(overrides)
+    return graph.invoke(state)
+
+
+# ---------- prepare 的四种输入 ----------
+
+def test_prepare_uses_existing_workspace(tmp_path) -> None:
+    ws = tmp_path / "repo"
+    ws.mkdir()
+
+    result = prepare_node({"workspace": str(ws)})
+
+    assert result["status"] == "pending"
+    assert result["workspace"] == str(ws.resolve())
+    assert result["history"] == [f"使用已有工作区 {ws.name}"]
+
+
+def test_prepare_rejects_missing_workspace(tmp_path) -> None:
+    result = prepare_node({"workspace": str(tmp_path / "nope")})
+
+    assert result["status"] == "failed"
+    assert "工作区不存在" in result["summary"]
+
+
+def test_prepare_rejects_bad_repo_url() -> None:
+    result = prepare_node({"repo": "https://gitlab.com/a/b"})
+
+    assert result["status"] == "failed"
+    assert "不合法" in result["summary"]
+
+
+def test_prepare_requires_repo_or_workspace() -> None:
+    result = prepare_node({})
+
+    assert result["status"] == "failed"
+    assert "repo" in result["summary"]
+
+
+def test_prepare_clones_repo(monkeypatch, _stub_settings) -> None:
+    dest = _stub_settings.agent_clone_dir / "demo"
+
+    def fake_clone(repo, target):
+        target.mkdir(parents=True, exist_ok=True)
+        return target
+
+    monkeypatch.setattr(github_mod, "clone", fake_clone)
+
+    result = prepare_node({"repo": "https://github.com/owner/demo"})
+
+    assert result["status"] == "pending"
+    assert result["workspace"] == str(dest)
+
+
+def test_prepare_reports_clone_failure(monkeypatch) -> None:
+    def boom(repo, target):
+        raise github_mod.GitHubError("repository not found")
+
+    monkeypatch.setattr(github_mod, "clone", boom)
+
+    result = prepare_node({"repo": "https://github.com/owner/demo"})
+
+    assert result["status"] == "failed"
+    assert "克隆失败" in result["summary"]
+
+
+# ---------- 两条收尾路径 ----------
+
+def test_failed_prepare_skips_fix(tmp_path) -> None:
+    fix = _fix_stub("passed")
+    graph = build_task_graph(fix_node=fix)
+
+    result = _invoke(graph, workspace=str(tmp_path / "nope"))
+
+    assert fix.calls == []                      # 修复节点根本没跑
+    assert result["status"] == "failed"
+    assert "任务未完成" in result["summary"]
+
+
+def test_passed_path_reports_success(tmp_path) -> None:
+    ws = tmp_path / "repo"
+    ws.mkdir()
+    graph = build_task_graph(fix_node=_fix_stub("passed", attempts=2))
+
+    result = _invoke(graph, workspace=str(ws))
+
+    assert result["status"] == "passed"
+    assert "已在 repo 修复（尝试 2 次）" in result["summary"]
+    assert "子图结论" in result["summary"]
+
+
+def test_failed_fix_reports_attempts(tmp_path) -> None:
+    ws = tmp_path / "repo"
+    ws.mkdir()
+    graph = build_task_graph(fix_node=_fix_stub("failed", attempts=3, summary="尝试上限到了"))
+
+    result = _invoke(graph, workspace=str(ws))
+
+    assert result["status"] == "failed"
+    assert "未能修复 repo（尝试 3 次）" in result["summary"]
+    assert "尝试上限到了" in result["summary"]
+
+
+# ---------- 工作区切换 ----------
+
+def test_fix_node_runs_inside_target_workspace(monkeypatch, tmp_path) -> None:
+    """少了 use_workspace，修复子图会在默认工作区（本项目）里跑测试。"""
+    seen: dict[str, object] = {}
+
+    class FakeFixGraph:
+        def invoke(self, state):
+            seen["workspace"] = current_workspace()
+            return {"status": "passed", "attempt": 1, "fix_summary": "ok"}
+
+    monkeypatch.setattr(task_mod, "build_fix_graph", lambda: FakeFixGraph())
+
+    node = make_fix_node()
+    node({"workspace": str(tmp_path)})
+
+    assert seen["workspace"] == tmp_path.resolve()
+
+
+def test_fix_node_without_workspace_fails() -> None:
+    node = make_fix_node()
+
+    result = node({})
+
+    assert result["status"] == "failed"
+    assert "没有工作区" in result["fix_summary"]
+
+
+def test_build_task_graph_wires_fix_through_workspace_switch(monkeypatch, tmp_path) -> None:
+    """装配层面的回归：build_task_graph() 必须用 make_fix_node()，不是裸子图。
+
+    这条测试存在的理由：make_fix_node 单测通过、但装配时被绕过，
+    结果修复子图在默认工作区（本项目）里跑，实测踩过一次。
+    """
+    seen: dict[str, object] = {}
+
+    class FakeFixGraph:
+        def invoke(self, state):
+            seen["workspace"] = current_workspace()
+            return {"status": "passed", "attempt": 1, "fix_summary": "ok"}
+
+    monkeypatch.setattr(task_mod, "build_fix_graph", lambda: FakeFixGraph())
+
+    graph = build_task_graph()            # 不传 fix_node，走真实装配路径
+    _invoke(graph, workspace=str(tmp_path))
+
+    assert seen["workspace"] == tmp_path.resolve()

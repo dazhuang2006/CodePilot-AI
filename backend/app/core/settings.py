@@ -68,7 +68,9 @@ class Settings(BaseSettings):
     # ---- 持久化 ----
     checkpoint_enabled: bool = True
     checkpoint_db_path: Path = PROJECT_ROOT / "data" / "checkpoints.sqlite3"
-    
+    # ---- 修复循环 ----
+    agent_max_fix_attempts: int = 3  # 含首次，也就是最多重试 2 回
+    agent_no_progress_limit: int = 2  # 连续这么多次失败指纹相同 → 提前终止
 
     sandbox_enabled: bool = True                      # 走 Docker；设 false 回退宿主机
     sandbox_image: str = "codepilot-sandbox:latest"
