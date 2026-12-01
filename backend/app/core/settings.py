@@ -1,4 +1,5 @@
 """全局配置"""
+import re
 from functools import lru_cache
 from pathlib import Path
 
@@ -88,6 +89,10 @@ class Settings(BaseSettings):
     sandbox_pids_limit: int = 256
     sandbox_timeout_seconds: float = 180.0
 
+    # ---- API 安全 ----
+    api_token: SecretStr | None = None          # 配了就校验请求头；没配只允许本机
+    agent_workspace_roots: str = ""             # 额外允许的工作区根，逗号或分号分隔
+
 
     @property
     def llm_configured(self) -> bool:
@@ -95,6 +100,12 @@ class Settings(BaseSettings):
         property 不进 model_fields，也不进 repr。"""
         key = self.llm_api_key
         return key is not None and key.get_secret_value().strip() != ""
+
+    @property
+    def allowed_workspace_roots(self) -> list[Path]:
+        """额外允许的工作区根；agent_clone_dir 由调用方另行加入。"""
+        parts = re.split(r"[;,]", self.agent_workspace_roots)
+        return [Path(item.strip()).expanduser().resolve() for item in parts if item.strip()]
 
 
 @lru_cache

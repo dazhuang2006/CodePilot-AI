@@ -11,7 +11,7 @@ LangGraph 自己把同步节点丢进线程池，事件循环不被堵。
 
 import uuid
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from backend.app.agent import github
@@ -22,8 +22,9 @@ from backend.app.agent.task_graph import (
     arun_task,
     build_task_graph,
 )
+from backend.app.api.security import ensure_workspace_allowed, require_token
 
-router = APIRouter(tags=["task"])
+router = APIRouter(tags=["task"], dependencies=[Depends(require_token)])
 
 
 class TaskRequest(BaseModel):
@@ -77,10 +78,11 @@ async def create_task(payload: TaskRequest) -> TaskResponse:
                 payload.issue, run_id=payload.run_id or "issue", thread_id=thread_id
             )
         elif payload.task:
+            allowed = ensure_workspace_allowed(payload.workspace)
             state = await arun_task(
                 payload.task,
                 repo=payload.repo,
-                workspace=payload.workspace,
+                workspace=str(allowed) if allowed else None,
                 run_id=payload.run_id or "task",
                 thread_id=thread_id,
             )

@@ -2,10 +2,11 @@ import asyncio
 import logging
 from pathlib import Path
 
-from fastapi import APIRouter,HTTPException
+from fastapi import APIRouter,Depends,HTTPException
 from pydantic import BaseModel,Field
 
 from backend.app.agent.github import GitHubError,clone, parse_url
+from backend.app.api.security import ensure_workspace_allowed, require_token
 from backend.app.core.llm import MissingLLMConfigError
 from backend.app.core.settings import get_settings
 from backend.app.agent.runner import async_run_agent
@@ -13,7 +14,7 @@ from backend.app.agent.runner import async_run_agent
 #日志记录
 logger=logging.getLogger(__name__)
 
-router=APIRouter(tags=["agent"])
+router=APIRouter(tags=["agent"], dependencies=[Depends(require_token)])
 
 class AgentRequest(BaseModel):
     question: str = Field(min_length=1, max_length=4000, description="用户的开发需求或问题")
@@ -50,15 +51,16 @@ class AgentResponse(BaseModel):
 async def run_agent_endpoint(payload: AgentRequest)->AgentResponse:
     settings=get_settings()
 
+    # 工作区校验放在 try 外面：HTTPException 不能被下面那个兜底 except 吞成 502
+    allowed = ensure_workspace_allowed(payload.workspace)
+    workspace = str(allowed) if allowed else None
+
     try:
-        workspace=payload.workspace
         if payload.repo:
             repo = parse_url(payload.repo)
             dest = Path(settings.agent_clone_dir) / repo.name
             # 已经克隆过就复用，避免每次请求都重新下载
             workspace = str(dest if dest.is_dir() else clone(repo, dest))
-
-
 
         result = await asyncio.wait_for(
             async_run_agent(payload.question, workspace, payload.thread_id),

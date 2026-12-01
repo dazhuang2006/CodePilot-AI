@@ -1,12 +1,14 @@
 """Agent 接口测试：打桩掉真实模型调用，只验证 HTTP 契约。"""
 
+from pathlib import Path
+
 from fastapi.testclient import TestClient
 
 from backend.app.agent.runner import AgentRunResult
 from backend.app.api.routes import agent as agent_route
 from backend.app.main import app
 
-client = TestClient(app)
+client = TestClient(app, client=("127.0.0.1", 50000))
 
 
 def _fake_result(question: str, thread_id: str = "") -> AgentRunResult:
@@ -52,10 +54,12 @@ def test_agent_endpoint_forwards_workspace(monkeypatch) -> None:
         return _fake_result(question)
 
     monkeypatch.setattr(agent_route, "async_run_agent", fake_arun)
+    # 安全层单独测（test_security_api.py），这里只验证透传
+    monkeypatch.setattr(agent_route, "ensure_workspace_allowed", lambda raw: Path(raw) if raw else None)
     response = client.post("/api/agent", json={"question": "看一下", "workspace": "workspaces/demo"})
 
     assert response.status_code == 200
-    assert captured["workspace"] == "workspaces/demo"
+    assert captured["workspace"] == str(Path("workspaces/demo"))
 
 
 def test_agent_endpoint_forwards_thread_id(monkeypatch) -> None:

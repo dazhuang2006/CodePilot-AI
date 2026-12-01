@@ -1,5 +1,6 @@
 """任务接口的 HTTP 契约（打桩掉真实任务图，不联网、不克隆）。"""
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -8,7 +9,7 @@ from fastapi.testclient import TestClient
 from backend.app.api.routes import task as task_route
 from backend.app.main import app
 
-client = TestClient(app)
+client = TestClient(app, client=("127.0.0.1", 50000))
 
 
 def test_create_task_returns_result(monkeypatch) -> None:
@@ -17,6 +18,8 @@ def test_create_task_returns_result(monkeypatch) -> None:
                 "pr_url": "https://github.com/o/r/pull/1"}
 
     monkeypatch.setattr(task_route, "arun_task", fake_arun)
+    # 工作区白名单由 test_security_api.py 覆盖，这里只验证路由本身
+    monkeypatch.setattr(task_route, "ensure_workspace_allowed", lambda raw: Path(raw) if raw else None)
 
     response = client.post("/api/task", json={"task": "修好件数", "workspace": "D:/ws"})
 
