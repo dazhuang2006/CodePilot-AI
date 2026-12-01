@@ -1,11 +1,5 @@
 """持久会话：同步与异步两套 checkpointer。
 
-为什么需要两套：
-- 同步图（`invoke`）只能用 `SqliteSaver`
-- 异步图（`ainvoke`，HTTP 层用）只能用 `AsyncSqliteSaver`
-LangGraph 对混用会直接报错，所以这里按调用方式分别提供。
-
-两者指向同一个数据库文件：SQLite 允许多连接，写操作由它自己串行化。
 """
 
 import sqlite3
@@ -28,9 +22,13 @@ def get_checkpointer() -> SqliteSaver:
     path.parent.mkdir(exist_ok=True, parents=True)
 
     # check_same_thread=False：FastAPI 的线程池里也可能访问同一个连接
+
+
+    settings = get_settings()
     conn = sqlite3.connect(str(path), check_same_thread=False)
+    _apply_pragmas(conn, settings.sqlite_busy_timeout_ms)
     saver = SqliteSaver(conn)
-    saver.setup()
+    saver.setup()                    # CREATE TABLE IF NOT EXISTS checkpoints / writes
     return saver
 
 
@@ -47,12 +45,26 @@ async def get_async_checkpointer() -> AsyncSqliteSaver:
     path.parent.mkdir(exist_ok=True, parents=True)
 
     conn = await aiosqlite.connect(str(path))
+    await _apply_pragmas_async(conn, get_settings().sqlite_busy_timeout_ms)
     saver = AsyncSqliteSaver(conn)
-    await saver.setup()
-    _async_saver = saver
+    await saver.setup()              # 异步版要 await
     return saver
 
 
 def reset_checkpointer() -> None:
     """测试用：清掉同步缓存。"""
     get_checkpointer.cache_clear()
+
+
+def _apply_pragmas(conn: sqlite3.Connection, timeout_ms: int) -> None:
+    """WAL 让读不阻塞写；busy_timeout 让并发写等一会儿而不是立刻报 locked。"""
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute(f"PRAGMA busy_timeout={timeout_ms}")
+
+
+async def _apply_pragmas_async(conn: aiosqlite.Connection, timeout_ms: int) -> None:
+    await conn.execute("PRAGMA journal_mode=WAL")
+    await conn.execute("PRAGMA synchronous=NORMAL")
+    await conn.execute(f"PRAGMA busy_timeout={timeout_ms}")
+    await conn.commit()

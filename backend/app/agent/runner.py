@@ -9,6 +9,7 @@ from langchain_core.messages import AIMessage, BaseMessage
 from backend.app.agent.agent import get_agent
 from backend.app.agent.trace import maybe_trace
 from backend.app.agent.workspace import use_workspace, current_workspace
+from backend.app.core import logging
 
 
 @dataclass(frozen=True)
@@ -83,9 +84,13 @@ def _history_len(graph, thread_id: str) -> int:
     """
     try:
         snapshot = graph.get_state(_config(thread_id))
-    except Exception:            # 新会话没有 checkpoint，或图不支持 get_state
+    except ValueError as exc:
+        if "checkpointer" not in str(exc).lower():
+            raise
+        logger.warning("图没有 checkpointer，按新会话处理：%s", exc)
         return 0
-    return len(snapshot.values.get("messages", []))
+
+    return len((snapshot.values or {}).get("messages", []))
 
 
 def _run_sync(question: str, thread_id: str) -> AgentRunResult:
@@ -133,7 +138,7 @@ async def _run_async(question: str, thread_id: str) -> AgentRunResult:
             config=_config(thread_id),
         )
         duration_ms = int((time.perf_counter() - started) * 1000)
-    
+
         new_messages = list(state["messages"])[start:]
         return build_result(question, new_messages, duration_ms, thread_id)
 

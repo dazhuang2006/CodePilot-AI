@@ -43,7 +43,7 @@ class Settings(BaseSettings):
     _MAX_OUTLINE_CHARS = 8000
 
     # ---- 上下文管理 ----
-    
+
     agent_context_trigger_tokens: int = 60_000   # 输入 token 超过它才清理旧工具结果
     agent_context_keep_tool_results: int = 4     # 保留最近几条工具结果
     agent_context_placeholder: str = "[已清理：旧工具结果被压缩以节省上下文]"
@@ -78,6 +78,8 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     log_to_file: bool = True
     log_dir: Path = PROJECT_ROOT / "logs"
+    # ---- SQLite ----
+    sqlite_busy_timeout_ms: int = 5_000
 
     sandbox_enabled: bool = True                      # 走 Docker；设 false 回退宿主机
     sandbox_image: str = "codepilot-sandbox:latest"

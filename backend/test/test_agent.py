@@ -95,9 +95,18 @@ def test_build_result_returns_dataclass() -> None:
     assert result.duration_ms == 42
 
 
+def _empty_state():
+    """假图用的空快照：没有历史，等同于新会话。"""
+    import types
+    return types.SimpleNamespace(values={"messages": []})
+
+
 def test_async_run_agent_uses_ainvoke(monkeypatch) -> None:
 
     class FakeGraph:
+        def get_state(self, config):
+            return _empty_state()
+
         async def ainvoke(self, payload, config=None):
             return {"messages": [HumanMessage(content="hi"), AIMessage(content="ok")]}
 
@@ -114,6 +123,9 @@ def test_run_agent_switches_workspace_for_one_call_only(monkeypatch, tmp_path) -
     seen: dict[str, object] = {}
 
     class FakeGraph:
+        def get_state(self, config):
+            return _empty_state()
+
         def invoke(self, payload, config=None):
             seen["workspace"] = current_workspace()
             return {"messages": [HumanMessage(content="hi"), AIMessage(content="ok")]}
@@ -132,6 +144,9 @@ def test_async_run_agent_switches_workspace(monkeypatch, tmp_path) -> None:
     seen: dict[str, object] = {}
 
     class FakeGraph:
+        def get_state(self, config):
+            return _empty_state()
+
         async def ainvoke(self, payload, config=None):
             seen["workspace"] = current_workspace()
             return {"messages": [HumanMessage(content="hi"), AIMessage(content="ok")]}
@@ -168,6 +183,9 @@ def test_run_agent_passes_thread_id(monkeypatch) -> None:
 
 def test_run_agent_generates_thread_id_when_absent(monkeypatch) -> None:
     class FakeGraph:
+        def get_state(self, config):
+            return _empty_state()
+
         def invoke(self, payload, config=None):
             return {"messages": [HumanMessage(content="q"), AIMessage(content="a")]}
 
