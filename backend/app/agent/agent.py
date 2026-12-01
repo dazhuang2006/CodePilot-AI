@@ -10,6 +10,7 @@ from langchain.agents.middleware import (
 from langgraph.graph.state import CompiledStateGraph
 
 from backend.app.agent.persistence import get_checkpointer
+from backend.app.agent.trace import TraceMiddleware
 from backend.app.core.llm import get_chat_model
 from backend.app.core.settings import get_settings
 from backend.tools import TOOLS_AGENT
@@ -51,6 +52,7 @@ def get_agent()->CompiledStateGraph:
         system_prompt=SYSTEM_PROMPT,
         checkpointer=checkpointer,
         middleware=[
+            TraceMiddleware(),  # 最外层：记录每次模型调用
             # 顺序 = 嵌套顺序：先记审计，再判审批，最后才是限流与上下文
             AuditMiddleware(),
             ApprovalMiddleware(),

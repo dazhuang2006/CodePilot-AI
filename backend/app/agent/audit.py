@@ -16,6 +16,7 @@ from pathlib import Path
 
 from langchain.agents.middleware import AgentMiddleware, ToolCallRequest
 
+from backend.app.agent import trace
 from backend.app.core.settings import get_settings
 
 logger = logging.getLogger(__name__)
@@ -51,6 +52,7 @@ def _describe(request: ToolCallRequest) -> tuple[str, str]:
 
 
 def _write(name: str, args_text: str, started: float, ok: bool, error: str, result_chars: int) -> None:
+    duration_ms = int((time.perf_counter() - started) * 1000)
     record({
         "ts": datetime.now().astimezone().isoformat(timespec="seconds"),
         "tool": name,
@@ -60,6 +62,8 @@ def _write(name: str, args_text: str, started: float, ok: bool, error: str, resu
         "result_chars": result_chars,
         "duration_ms": int((time.perf_counter() - started) * 1000),
     })
+    trace.record("tool_call", tool=name, ok=ok,
+                 duration_ms=duration_ms, result_chars=result_chars, error=error)
 
 
 class AuditMiddleware(AgentMiddleware):

@@ -3,10 +3,13 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
+import uuid as _uuid
 from langchain_core.messages import AIMessage, BaseMessage
 
 from backend.app.agent.agent import get_agent
-from backend.app.agent.workspace import use_workspace
+from backend.app.agent.trace import maybe_trace
+from backend.app.agent.workspace import use_workspace, current_workspace
+
 
 @dataclass(frozen=True)
 #初始化后不允许更改，防止运行中有人修改
@@ -90,15 +93,18 @@ def _run_sync(question: str, thread_id: str) -> AgentRunResult:
     graph = get_agent()
     start = _history_len(graph, thread_id)
 
-    started = time.perf_counter()
-    state = graph.invoke(
-        {"messages": [{"role": "user", "content": question}]},
-        config=_config(thread_id),
-    )
-    duration_ms = int((time.perf_counter() - started) * 1000)
+    with maybe_trace(run_id=_uuid.uuid4().hex[:12], thread_id=thread_id,
+                     task=question, workspace=str(current_workspace())):
 
-    new_messages = list(state["messages"])[start:]
-    return build_result(question, new_messages, duration_ms, thread_id)
+        started = time.perf_counter()
+        state = graph.invoke(
+            {"messages": [{"role": "user", "content": question}]},
+            config=_config(thread_id),
+        )
+        duration_ms = int((time.perf_counter() - started) * 1000)
+
+        new_messages = list(state["messages"])[start:]
+        return build_result(question, new_messages, duration_ms, thread_id)
 
 
 def run_agent(
@@ -118,15 +124,18 @@ async def _run_async(question: str, thread_id: str) -> AgentRunResult:
     graph = get_agent()
     start = _history_len(graph, thread_id)
 
-    started = time.perf_counter()
-    state = await graph.ainvoke(
-        {"messages": [{"role": "user", "content": question}]},
-        config=_config(thread_id),
-    )
-    duration_ms = int((time.perf_counter() - started) * 1000)
+    with maybe_trace(run_id=_uuid.uuid4().hex[:12], thread_id=thread_id,
+                     task=question, workspace=str(current_workspace())):
 
-    new_messages = list(state["messages"])[start:]
-    return build_result(question, new_messages, duration_ms, thread_id)
+        started = time.perf_counter()
+        state = await graph.ainvoke(
+            {"messages": [{"role": "user", "content": question}]},
+            config=_config(thread_id),
+        )
+        duration_ms = int((time.perf_counter() - started) * 1000)
+    
+        new_messages = list(state["messages"])[start:]
+        return build_result(question, new_messages, duration_ms, thread_id)
 
 
 async def async_run_agent(

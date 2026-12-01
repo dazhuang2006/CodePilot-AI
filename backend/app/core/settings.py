@@ -72,6 +72,9 @@ class Settings(BaseSettings):
     # ---- 修复循环 ----
     agent_max_fix_attempts: int = 3  # 含首次，也就是最多重试 2 回
     agent_no_progress_limit: int = 2  # 连续这么多次失败指纹相同 → 提前终止
+    # ---- 轨迹 ----
+    agent_trace_enabled: bool = True
+    agent_trace_dir: Path = PROJECT_ROOT / "logs" / "traces"
 
     sandbox_enabled: bool = True                      # 走 Docker；设 false 回退宿主机
     sandbox_image: str = "codepilot-sandbox:latest"
