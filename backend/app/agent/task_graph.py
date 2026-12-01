@@ -11,7 +11,7 @@ from backend.app.agent.workspace import use_workspace
 from backend.app.core.settings import get_settings
 from langgraph.types import Command, interrupt
 
-from backend.app.agent.persistence import get_checkpointer
+from backend.app.agent.persistence import get_async_checkpointer, get_checkpointer
 
 class TaskState(TypedDict, total=False):
     # 输入
@@ -288,4 +288,60 @@ def run_issue(issue_url: str, run_id: str = "issue", thread_id: str | None = Non
         run_id=run_id,
         thread_id=thread_id,
     )
+
+
+# ---------- 异步入口：HTTP 层用，避免阻塞事件循环 ----------
+
+async def arun_task(
+    task: str,
+    repo: str | None = None,
+    workspace: str | None = None,
+    run_id: str = "run",
+    thread_id: str | None = None,
+) -> TaskState:
+    """异步跑完整生命周期。
+
+    LangGraph 会把同步节点放进线程池执行，所以事件循环不会被阻塞；
+    ContextVar（工作区）是在节点内部设置的，不受跨线程影响。
+
+    注意：异步图必须配 AsyncSqliteSaver，用同步 saver 会直接报错。
+    """
+    checkpointer = await get_async_checkpointer()
+    graph = build_task_graph(checkpointer=checkpointer)
+    config = {"configurable": {"thread_id": thread_id or f"task-{run_id}"}}
+    return await graph.ainvoke({
+        "task": task, "repo": repo, "workspace": workspace, "run_id": run_id,
+        "attempt": 0, "repeated": 0, "status": "pending", "history": [], "approved": None,
+    }, config=config)
+
+
+async def aresume_task(decision: dict, thread_id: str) -> TaskState:
+    """异步恢复被 interrupt 暂停的任务。"""
+    checkpointer = await get_async_checkpointer()
+    graph = build_task_graph(checkpointer=checkpointer)
+    config = {"configurable": {"thread_id": thread_id}}
+    return await graph.ainvoke(Command(resume=decision), config=config)
+
+
+async def arun_issue(issue_url: str, run_id: str = "issue", thread_id: str | None = None) -> TaskState:
+    """异步版 issue 入口。
+
+    get_issue 走的是同步 urllib，用 to_thread 包一层，别堵事件循环。
+    """
+    import asyncio
+
+    repo, number = github.parse_issue_url(issue_url)
+    issue = await asyncio.to_thread(github.get_issue, repo, number)
+
+    title = str(issue.get("title", "")).strip()
+    body = str(issue.get("body") or "").strip()
+    task = f"{title}\n\n{body[:4000]}"
+
+    return await arun_task(
+        task,
+        repo=f"https://github.com/{repo.full}",
+        run_id=run_id,
+        thread_id=thread_id,
+    )
+
 

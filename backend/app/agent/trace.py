@@ -1,4 +1,7 @@
-"""执行轨迹"""
+"""执行轨迹：把一次运行的关键事件写成 JSONL。
+
+"""
+
 import json
 import threading
 import time
@@ -11,67 +14,74 @@ from typing import Any, Iterator
 from langchain.agents.middleware import AgentMiddleware, ModelRequest
 from langchain_core.messages import AIMessage
 
-
 from backend.app.core.settings import get_settings
 
-#存会话,ContextVar上下文变量
-_session:ContextVar[dict | None]=ContextVar("trace_session", default=None)
-#线程锁
-_lock=threading.Lock()
+_session: ContextVar[dict | None] = ContextVar("trace_session", default=None)
+_lock = threading.Lock()
 
-def _now()->str:
-    #astimezone把时间本地化，isoformat把时间标准化，参数意思是精确到毫秒级别
+
+def _now() -> str:
+    # astimezone 转本地时区，isoformat 转标准字符串，精确到秒
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
-def trace_dir()->Path:
-    path=Path(get_settings().agent_clone_dir)
-    path.mkdir(exist_ok=True,parents=True)
+
+def trace_dir() -> Path:
+    path = Path(get_settings().agent_trace_dir)
+    path.mkdir(exist_ok=True, parents=True)
     return path
+
 
 def current_run_id() -> str | None:
     session = _session.get()
     return session["run_id"] if session else None
 
-def record(event:str,**fields:Any)->None:
+
+def record(event: str, **fields: Any) -> None:
+    """写一条事件；没有活跃 run 或开关关闭时静默丢弃。"""
     session = _session.get()
-    #关了开关或者没有会话就直接return
     if session is None or not get_settings().agent_trace_enabled:
         return
-        entry = {"ts": _now(), "event": event, "run_id": session["run_id"], **fields}
-        line = json.dumps(entry, ensure_ascii=False, default=str)
+
+    entry = {"ts": _now(), "event": event, "run_id": session["run_id"], **fields}
+    line = json.dumps(entry, ensure_ascii=False, default=str)
+
     with _lock:
         with (trace_dir() / f"{session['run_id']}.jsonl").open("a", encoding="utf-8") as handle:
-                handle.write(line + "\n")
+            handle.write(line + "\n")
+
+
 @contextmanager
-#可以用with管理上下文
 def maybe_trace(run_id: str, thread_id: str, **meta: Any) -> Iterator[dict]:
-    #运行日志
-    existing=current_run_id()
-    if not existing:
-        yield {"run_id": run_id, "thread_id": thread_id}
+    """开一个 run；如果已有活跃 run（嵌套调用）就复用，不重复开。
+
+    这样"任务图 → 修复子图 → 单次 Agent"能落在同一个文件里，
+    run_id 只有最外层那一次生效。
+    """
+    existing = current_run_id()
+    if existing is not None:
+        yield {"run_id": existing, "thread_id": thread_id}
         return
 
-    token=_session.set({"run_id": run_id, "thread_id": thread_id})
-    #计时
-    started=time.perf_counter()
-    record("run_started",thread_id=thread_id,**meta)
+    token = _session.set({"run_id": run_id, "thread_id": thread_id})
+    started = time.perf_counter()
+    record("run_start", thread_id=thread_id, **meta)
     try:
-        yield{"run_id": run_id, "thread_id": thread_id}
+        yield {"run_id": run_id, "thread_id": thread_id}
     except BaseException as exc:
         record("run_error",
                error=f"{type(exc).__name__}: {exc}"[:300],
                duration_ms=int((time.perf_counter() - started) * 1000))
         raise
     else:
-        return {"run_id": run_id, "duration_ms": int((time.perf_counter() - started) * 1000)}
+        record("run_end", duration_ms=int((time.perf_counter() - started) * 1000))
     finally:
         _session.reset(token)
 
-def _log_model(response,duration_ms:int)->None:
-    messages=getattr(response,"result",None) or []
-    #reversed从后向前遍历
-    ai=next((m for m in reversed(messages)if isinstance(m,AIMessage)),None)
-    #ai.usage_metadata：LangChain 消息里带的用量元数据（输入 / 输出 / 总 token）
+
+def _log_model(response, duration_ms: int) -> None:
+    messages = getattr(response, "result", None) or []
+    # 从后往前找最后一条 AIMessage
+    ai = next((m for m in reversed(messages) if isinstance(m, AIMessage)), None)
     usage = dict(ai.usage_metadata or {}) if ai is not None else {}
     record(
         "model_call",
@@ -81,11 +91,31 @@ def _log_model(response,duration_ms:int)->None:
         total_tokens=usage.get("total_tokens", 0),
         preview=str(ai.content)[:120] if ai is not None else "",
     )
+
+
+class TraceMiddleware(AgentMiddleware):
+    """记录每次模型调用的耗时、token 与回答预览。"""
+
+    def wrap_model_call(self, request: ModelRequest, handler):
+        started = time.perf_counter()
+        response = handler(request)
+        _log_model(response, int((time.perf_counter() - started) * 1000))
+        return response
+
+    async def awrap_model_call(self, request: ModelRequest, handler):
+        # 异步版必须 await，否则拿到的是协程，记不到任何东西
+        started = time.perf_counter()
+        response = await handler(request)
+        _log_model(response, int((time.perf_counter() - started) * 1000))
+        return response
+
+
 def read_run(run_id: str) -> list[dict]:
     path = trace_dir() / f"{run_id}.jsonl"
     if not path.is_file():
         return []
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
 
 def list_runs(limit: int = 20) -> list[dict]:
     files = sorted(trace_dir().glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
@@ -140,18 +170,3 @@ def format_timeline(events: list[dict]) -> str:
         else:
             lines.append(f"  [{kind}]")
     return "\n".join(lines)
-
-class TraceMiddleware(AgentMiddleware):
-    """记录模型调用的耗时，token，回答预览"""
-
-    def wrap_model_call(self, request: ModelRequest, handler):
-        started = time.perf_counter()
-        response = handler(request)
-        _log_model(response, int((time.perf_counter() - started) * 1000))
-        return response
-    async def wrap_model_call(self, request: ModelRequest, handler):
-        started = time.perf_counter()
-        response = handler(request)
-        _log_model(response, int((time.perf_counter() - started) * 1000))
-        return response
-

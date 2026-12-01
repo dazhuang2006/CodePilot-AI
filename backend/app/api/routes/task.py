@@ -1,0 +1,121 @@
+"""任务接口：把任务图暴露成 HTTP。
+
+三个端点：
+- POST /task                 建任务；审批模式为 interrupt 时返回待批内容
+- POST /task/{thread_id}/resume  批准/拒绝后继续
+- GET  /task/{thread_id}     查状态（读 checkpointer，不重跑）
+
+为什么用 async：任务图可能有几十秒，同步端点会占住线程；这里用 ainvoke，
+LangGraph 自己把同步节点丢进线程池，事件循环不被堵。
+"""
+
+import uuid
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+from backend.app.agent import github
+from backend.app.agent.persistence import get_checkpointer
+from backend.app.agent.task_graph import (
+    aresume_task,
+    arun_issue,
+    arun_task,
+    build_task_graph,
+)
+
+router = APIRouter(tags=["task"])
+
+
+class TaskRequest(BaseModel):
+    task: str | None = Field(default=None, max_length=4000, description="直接给任务描述")
+    issue: str | None = Field(default=None, max_length=300, description="或给一个 issue 链接")
+    repo: str | None = Field(default=None, max_length=300, description="GitHub 仓库地址")
+    workspace: str | None = Field(default=None, max_length=500, description="本地工作区")
+    run_id: str | None = Field(default=None, max_length=40, description="给分支起名用")
+
+
+class TaskResponse(BaseModel):
+    thread_id: str
+    status: str
+    need_approval: bool = False
+    approval: dict | None = None
+    summary: str = ""
+    pr_url: str | None = None
+    branch: str | None = None
+
+
+class ResumeRequest(BaseModel):
+    approved: bool
+    reason: str | None = Field(default=None, max_length=500)
+
+
+def _to_response(state: dict, thread_id: str) -> TaskResponse:
+    interrupt = state.get("__interrupt__")
+    approval = None
+    if interrupt:
+        first = interrupt[0]
+        approval = getattr(first, "value", None) or {}
+
+    return TaskResponse(
+        thread_id=thread_id,
+        status=str(state.get("status", "pending")),
+        need_approval=bool(interrupt),
+        approval=approval,
+        summary=str(state.get("summary", "")),
+        pr_url=state.get("pr_url") or None,
+        branch=state.get("branch") or None,
+    )
+
+
+@router.post("/task", response_model=TaskResponse, summary="建一个修复任务")
+async def create_task(payload: TaskRequest) -> TaskResponse:
+    thread_id = f"task-{payload.run_id or uuid.uuid4().hex[:8]}"
+
+    try:
+        if payload.issue:
+            state = await arun_issue(
+                payload.issue, run_id=payload.run_id or "issue", thread_id=thread_id
+            )
+        elif payload.task:
+            state = await arun_task(
+                payload.task,
+                repo=payload.repo,
+                workspace=payload.workspace,
+                run_id=payload.run_id or "task",
+                thread_id=thread_id,
+            )
+        else:
+            raise HTTPException(status_code=422, detail="task 和 issue 至少给一个")
+    except HTTPException:
+        raise
+    except github.GitHubError as exc:
+        raise HTTPException(status_code=400, detail=f"GitHub 操作失败：{github.scrub(str(exc))}")
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"任务执行失败：{github.scrub(str(exc))}")
+
+    return _to_response(state, thread_id)
+
+
+@router.post("/task/{thread_id}/resume", response_model=TaskResponse, summary="批准或拒绝后继续")
+async def resume_task_endpoint(thread_id: str, payload: ResumeRequest) -> TaskResponse:
+    decision: dict = {"approved": payload.approved}
+    if payload.reason:
+        decision["reason"] = payload.reason
+
+    try:
+        state = await aresume_task(decision, thread_id)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"恢复失败：{github.scrub(str(exc))}")
+
+    return _to_response(state, thread_id)
+
+
+@router.get("/task/{thread_id}", response_model=TaskResponse, summary="查任务当前状态")
+def get_task(thread_id: str) -> TaskResponse:
+    graph = build_task_graph(checkpointer=get_checkpointer())
+    try:
+        snapshot = graph.get_state({"configurable": {"thread_id": thread_id}})
+    except Exception as exc:
+        raise HTTPException(status_code=404, detail=f"找不到这个任务：{exc}")
+
+    return _to_response(dict(snapshot.values or {}), thread_id)
