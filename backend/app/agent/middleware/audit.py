@@ -16,7 +16,7 @@ from pathlib import Path
 
 from langchain.agents.middleware import AgentMiddleware, ToolCallRequest
 
-from backend.app.agent import trace
+from backend.app.agent.middleware import trace
 from backend.app.core.settings import get_settings
 
 logger = logging.getLogger(__name__)

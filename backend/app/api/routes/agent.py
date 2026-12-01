@@ -5,7 +5,7 @@ from pathlib import Path
 from fastapi import APIRouter,Depends,HTTPException
 from pydantic import BaseModel,Field
 
-from backend.app.agent.github import GitHubError,clone, parse_url
+from backend.app.agent.integrations.github import GitHubError,clone, parse_url
 from backend.app.api.security import ensure_workspace_allowed, require_token
 from backend.app.core.llm import MissingLLMConfigError
 from backend.app.core.settings import get_settings

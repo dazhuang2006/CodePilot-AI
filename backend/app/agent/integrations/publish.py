@@ -1,11 +1,11 @@
 import logging
 from pathlib import Path
 
-from backend.app.agent import github
+from backend.app.agent.integrations import github
 
 logger=logging.getLogger(__name__)
 
-def remote_repo(repo_dir:Path)->github.Repo:
+def remote_repo(repo_dir:Path)-> github.Repo:
     """从 origin 远端解析仓库"""
     url = github._git(["remote", "get-url", "origin"], repo_dir).strip()
     if not url:
@@ -20,10 +20,10 @@ def publish(repo_dir:Path,branch: str, title: str, body: str)->None:
         """
 
     repo = remote_repo(repo_dir)
-    base=github.default_branch(repo)
+    base= github.default_branch(repo)
     github.create_branch(repo_dir, branch)
-    if not github.commit_all(repo_dir,title):
+    if not github.commit_all(repo_dir, title):
         return {"branch": branch, "base": base, "pr_url": "", "note": "没有需要提交的改动"}
     github.push(repo_dir, repo, branch)
-    pr_url=github.create_pr(repo, head=branch, base=base, title=title, body=body)
+    pr_url= github.create_pr(repo, head=branch, base=base, title=title, body=body)
     return {"branch": branch, "base": base, "pr_url": pr_url}

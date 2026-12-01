@@ -2,7 +2,7 @@
 
 import sqlite3
 
-from backend.app.agent import persistence as persistence_mod
+from backend.app.agent.store import persistence as persistence_mod
 
 
 class _Settings:

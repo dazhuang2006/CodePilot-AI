@@ -3,8 +3,8 @@
 import pytest
 from langchain_core.messages import AIMessage
 
-from backend.app.agent import fix_loop
-from backend.app.agent.fix_loop import _signature, build_fix_graph, decide_next
+from backend.app.agent.graphs import fix_loop
+from backend.app.agent.graphs.fix_loop import _signature, build_fix_graph, decide_next
 
 
 class _Settings:

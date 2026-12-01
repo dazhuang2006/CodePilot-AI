@@ -6,10 +6,9 @@ from pathlib import Path
 import uuid as _uuid
 from langchain_core.messages import AIMessage, BaseMessage
 
-from backend.app.agent.agent import get_agent
-from backend.app.agent.trace import maybe_trace
+from backend.app.agent.build import get_agent
+from backend.app.agent.middleware.trace import maybe_trace
 from backend.app.agent.workspace import use_workspace, current_workspace
-from backend.app.core import logging
 
 
 @dataclass(frozen=True)

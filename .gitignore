@@ -3,8 +3,8 @@
 #
 # 原则：忽略「可再生成」与「含密钥」的东西，提交「项目事实」。
 #
-# .specify/ 与 .dsh/ 按项目所有者的要求仅保留在本地，不进版本库。
-# 如需在别的机器恢复，用 `specify init --here --integration dsh` 重新生成。
+# 注意：.gitignore 不支持行内注释，注释必须单独成行。
+#       之前 workspaces/ 和 data/ 后面跟了说明文字，导致两条规则实际失效。
 # ============================================================
 
 # ---- Python ----
@@ -25,20 +25,27 @@ htmlcov/
 .env.*
 !.env.example
 
-# ---- 运行时产物（日志、沙箱输出、会话数据库）----
+# ---- 运行时产物 ----
 logs/
 *.log
 runs/
 *.db
 *.sqlite
 *.sqlite3
-workspaces/        # 被分析的第三方仓库，clone 下来的，不入库
-data/              # SQLite 会话数据库（checkpoints.sqlite3），不入库
+*.sqlite3-wal
+*.sqlite3-shm
 
-# ---- 前端（Vue 3 / Vite，后期启用）----
+# 会话数据库目录（SQLite checkpoints）
+data/
+
+# 被分析的第三方仓库，clone 下来的
+workspaces/
+
+# ---- 前端（Vue 3 / Vite）----
 node_modules/
 dist/
 .vite/
+*.tsbuildinfo
 
 # ---- Agent / Spec Kit 本地工作区（仅本地，不入库）----
 .dsh/
@@ -52,3 +59,8 @@ dist/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# ---- 临时文件 ----
+*.bak
+*.orig
+*.rej

@@ -1,9 +1,10 @@
 """任务接口：把任务图暴露成 HTTP。
 
-三个端点：
+四个端点：
 - POST /task                 建任务；审批模式为 interrupt 时返回待批内容
 - POST /task/{thread_id}/resume  批准/拒绝后继续
 - GET  /task/{thread_id}     查状态（读 checkpointer，不重跑）
+- GET  /task/{thread_id}/diff 查工作区当前未提交改动
 
 为什么用 async：任务图可能有几十秒，同步端点会占住线程；这里用 ainvoke，
 LangGraph 自己把同步节点丢进线程池，事件循环不被堵。
@@ -14,9 +15,9 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from backend.app.agent import github
-from backend.app.agent.persistence import get_checkpointer
-from backend.app.agent.task_graph import (
+from backend.app.agent.integrations import github
+from backend.app.agent.store.persistence import get_checkpointer
+from backend.app.agent.graphs.task_graph import (
     aresume_task,
     arun_issue,
     arun_task,
@@ -48,6 +49,11 @@ class TaskResponse(BaseModel):
 class ResumeRequest(BaseModel):
     approved: bool
     reason: str | None = Field(default=None, max_length=500)
+
+
+class TaskDiffResponse(BaseModel):
+    workspace: str
+    diff: str
 
 
 def _to_response(state: dict, thread_id: str) -> TaskResponse:
@@ -121,3 +127,37 @@ def get_task(thread_id: str) -> TaskResponse:
         raise HTTPException(status_code=404, detail=f"找不到这个任务：{exc}")
 
     return _to_response(dict(snapshot.values or {}), thread_id)
+
+
+@router.get(
+    "/task/{thread_id}/diff",
+    response_model=TaskDiffResponse,
+    summary="查看任务工作区的未提交改动",
+)
+def get_task_diff(thread_id: str) -> TaskDiffResponse:
+    """只读地读工作区 diff，不执行 git add，也不改变仓库状态。"""
+    graph = build_task_graph(checkpointer=get_checkpointer())
+    try:
+        snapshot = graph.get_state({"configurable": {"thread_id": thread_id}})
+    except Exception as exc:
+        raise HTTPException(status_code=404, detail=f"找不到这个任务：{exc}")
+
+    state = dict(snapshot.values or {})
+    raw_workspace = state.get("workspace")
+    if not raw_workspace:
+        return TaskDiffResponse(workspace="", diff="")
+
+    # 和建任务时同一套白名单；老任务/异常状态也不能绕过目录限制
+    workspace = ensure_workspace_allowed(str(raw_workspace))
+    if workspace is None or not workspace.is_dir():
+        return TaskDiffResponse(workspace=str(workspace or raw_workspace), diff="")
+
+    try:
+        diff = github.full_diff(workspace)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"读取 diff 失败：{github.scrub(str(exc))}",
+        )
+
+    return TaskDiffResponse(workspace=str(workspace), diff=diff)

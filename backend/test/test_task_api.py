@@ -3,7 +3,6 @@
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
 from fastapi.testclient import TestClient
 
 from backend.app.api.routes import task as task_route
@@ -74,7 +73,7 @@ def test_create_task_requires_something_to_do() -> None:
 
 def test_create_task_maps_github_error_to_400(monkeypatch) -> None:
     async def boom(*args, **kwargs):
-        from backend.app.agent import github
+        from backend.app.agent.integrations import github
         raise github.GitHubError("repository not found")
 
     monkeypatch.setattr(task_route, "arun_task", boom)

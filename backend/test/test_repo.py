@@ -3,8 +3,8 @@
 import pytest
 from pydantic import SecretStr
 
-from backend.app.agent import github as github_mod
-from backend.app.agent.github import GitHubError, Repo, clone, parse_url
+from backend.app.agent.integrations import github as github_mod
+from backend.app.agent.integrations.github import GitHubError, Repo, clone, parse_url
 
 
 @pytest.mark.parametrize(

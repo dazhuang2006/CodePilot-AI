@@ -9,13 +9,13 @@ from langchain.agents.middleware import (
 )
 from langgraph.graph.state import CompiledStateGraph
 
-from backend.app.agent.persistence import get_checkpointer
-from backend.app.agent.trace import TraceMiddleware
+from backend.app.agent.store.persistence import get_checkpointer
+from backend.app.agent.middleware.trace import TraceMiddleware
 from backend.app.core.llm import get_chat_model
 from backend.app.core.settings import get_settings
 from backend.tools import TOOLS_AGENT
-from backend.app.agent.approval import ApprovalMiddleware
-from backend.app.agent.audit import AuditMiddleware
+from backend.app.agent.middleware.approval import ApprovalMiddleware
+from backend.app.agent.middleware.audit import AuditMiddleware
 SYSTEM_PROMPT = """你是 CodePilot AI，一个软件工程智能体。
 
 工作原则：

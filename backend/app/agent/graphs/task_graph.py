@@ -4,14 +4,13 @@ from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from backend.app.agent import github
-from backend.app.agent import publish as publish_mod
-from backend.app.agent.fix_loop import build_fix_graph
+from backend.app.agent.integrations import github, publish as publish_mod
+from backend.app.agent.graphs.fix_loop import build_fix_graph
 from backend.app.agent.workspace import use_workspace
 from backend.app.core.settings import get_settings
 from langgraph.types import Command, interrupt
 
-from backend.app.agent.persistence import get_async_checkpointer, get_checkpointer
+from backend.app.agent.store.persistence import get_async_checkpointer, get_checkpointer
 
 class TaskState(TypedDict, total=False):
     # 输入

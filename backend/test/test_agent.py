@@ -40,7 +40,7 @@ def test_summarize_usage_sums_multiple_model_calls() -> None:
 )
 def test_agent_graph_has_model_and_tools_nodes() -> None:
     """Agent 装配完成后应是一张含 model / tools 节点的图。"""
-    from backend.app.agent.agent import get_agent
+    from backend.app.agent.build import get_agent
 
     nodes = set(get_agent().nodes)
 
@@ -54,7 +54,7 @@ def test_agent_graph_has_model_and_tools_nodes() -> None:
 )
 def test_agent_graph_has_checkpointer() -> None:
     """没有 checkpointer，thread_id 就是摆设，多轮对话根本不会生效。"""
-    from backend.app.agent.agent import get_agent
+    from backend.app.agent.build import get_agent
 
     get_agent.cache_clear()          # 避免拿到别的测试缓存的旧图
     graph = get_agent()
@@ -68,7 +68,7 @@ def test_agent_graph_has_checkpointer() -> None:
 )
 def test_agent_graph_can_read_state_for_a_thread() -> None:
     """挂着 checkpointer 时，对任意 thread_id 调 get_state 不应抛错。"""
-    from backend.app.agent.agent import get_agent
+    from backend.app.agent.build import get_agent
 
     get_agent.cache_clear()
     graph = get_agent()

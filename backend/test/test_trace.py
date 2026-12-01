@@ -7,7 +7,7 @@ from langchain.agents.middleware import ModelRequest, ModelResponse
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from langchain_core.messages import AIMessage
 
-from backend.app.agent import trace as trace_mod
+from backend.app.agent.middleware import trace as trace_mod
 
 
 class _Settings:

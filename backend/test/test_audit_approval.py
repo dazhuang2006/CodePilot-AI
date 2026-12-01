@@ -6,10 +6,9 @@ import json
 from langchain.agents.middleware import ToolCallRequest
 from langchain_core.messages import ToolMessage
 
-from backend.app.agent import approval as approval_mod
-from backend.app.agent import audit as audit_mod
-from backend.app.agent.approval import ApprovalMiddleware
-from backend.app.agent.audit import AuditMiddleware
+from backend.app.agent.middleware import approval as approval_mod, audit as audit_mod
+from backend.app.agent.middleware.approval import ApprovalMiddleware
+from backend.app.agent.middleware.audit import AuditMiddleware
 
 
 class _AuditSettings:

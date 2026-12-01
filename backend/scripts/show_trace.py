@@ -2,7 +2,7 @@
 
 import sys
 
-from backend.app.agent import trace
+from backend.app.agent.middleware import trace
 
 
 def main() -> int:

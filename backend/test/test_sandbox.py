@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from backend.app.agent import sandbox as sandbox_mod
-from backend.app.agent.sandbox import SandboxError, build_docker_command, docker_available, run_in_sandbox
+from backend.app.agent.integrations import sandbox as sandbox_mod
+from backend.app.agent.integrations.sandbox import SandboxError, build_docker_command, docker_available, run_in_sandbox
 
 
 class _Settings:

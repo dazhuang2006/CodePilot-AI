@@ -27,7 +27,7 @@ dev = [
 requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
-# backend/ 没有 __init__.py，是命名空间包，必须开 namespaces
+
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["backend*"]

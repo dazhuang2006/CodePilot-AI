@@ -2,10 +2,10 @@
 
 import pytest
 
-from backend.app.agent import github as github_mod
-from backend.app.agent import task_graph as task_mod
+from backend.app.agent.integrations import github as github_mod
+from backend.app.agent.graphs import task_graph as task_mod
 from backend.app.agent.workspace import current_workspace
-from backend.app.agent.task_graph import build_task_graph, make_fix_node, prepare_node
+from backend.app.agent.graphs.task_graph import build_task_graph, make_fix_node, prepare_node
 
 
 class _Settings:

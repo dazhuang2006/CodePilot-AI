@@ -9,7 +9,7 @@ from pathlib import Path
 
 from langchain_core.tools import tool
 
-from backend.app.agent import github
+from backend.app.agent.integrations import github
 from backend.app.agent.workspace import current_workspace
 
 

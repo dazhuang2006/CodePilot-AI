@@ -5,7 +5,7 @@ from typing import TypedDict
 from langchain_core.messages import HumanMessage
 from langgraph.graph import END, START, StateGraph
 
-from backend.app.agent.agent import get_agent
+from backend.app.agent.build import get_agent
 from backend.app.core.settings import get_settings
 from backend.tools.exec import run_pytest
 #这个正则扫出所有 `FAILED` 测试名

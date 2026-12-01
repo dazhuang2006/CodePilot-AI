@@ -6,7 +6,7 @@ from pathlib import Path
 
 from langchain_core.tools import tool
 
-from backend.app.agent.sandbox import SandboxError, run_in_sandbox
+from backend.app.agent.integrations.sandbox import SandboxError, run_in_sandbox
 from backend.app.agent.workspace import current_workspace
 from backend.app.core.settings import get_settings
 from backend.tools.exec import _test_env

@@ -4,7 +4,7 @@ import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
-from backend.app.agent import task_graph as task_mod
+from backend.app.agent.graphs import task_graph as task_mod
 
 
 class _Settings:
