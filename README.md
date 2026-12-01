@@ -245,6 +245,25 @@ python -m pytest
 
 测试按对象分文件，命名即用途：`test_task_graph.py` 测图、`test_security_api.py` 测安全闸门、`test_fix_loop.py` 测修复循环的边界。
 
+## 运行时目录与清理
+
+跑起来之后会多出几个目录，它们都不进版本库（见 `.gitignore`），但能不能删要分开看：
+
+| 目录 | 是什么 | 能删吗 |
+|---|---|---|
+| `data/` | SQLite 会话库：`checkpoints.sqlite3`，含所有对话历史与**暂停中的任务状态** | ⚠️ 删了丢历史；停在 `interrupt` 的任务再也 resume 不了 |
+| `logs/` | `app.log`、`audit.jsonl`、`traces/*.jsonl` | ✅ 纯历史记录，删了不影响功能 |
+| `workspaces/` | 克隆下来的第三方仓库 | ✅ 下次 `run_task(repo=...)` 自动重新克隆（需要网络） |
+| `codepilot_ai.egg-info/` | `pip install -e .` 生成的包元数据 | ✅ 删了代码照跑，`pip install -e ".[dev]"` 可恢复 |
+| `.dsh/` `.specify/` | DSH 与 Spec Kit 的本地工作流文件 | ✅ 与 CodePilot 运行无关；需要时用 `specify init --here --integration dsh` 重建 |
+
+清理示例：
+
+```powershell
+Remove-Item -Recurse -Force logs, workspaces, codepilot_ai.egg-info
+# data/ 想瘦身的话，按 thread 时间清理比整个删更安全
+```
+
 ## 配置项
 
 | 变量 | 默认 | 说明 |
@@ -281,26 +300,3 @@ python -m pytest
 
 > 默认只监听 `127.0.0.1`。要对外提供服务，务必先配 `CODEPILOT_API_TOKEN`。
 
-## 已知限制
-
-- `POST /api/task` 是阻塞的，跑几十秒期间前端只能等；没有任务列表、没有实时进度流
-- 沙箱里装不了目标仓库的依赖，缺包时测试只能跑一部分
-- 克隆目录会被复用（每次复用前会 `reset --hard` 到默认分支），不会自动删除
-- checkpoints 库只增不删，没有清理策略
-- `backend/tools` 仍在 `backend/app` 之外（`backend.app.tools` 那次搬迁尚未做，import 路径不统一）
-- 没有 CI、没有 lint 门禁
-- 评测集与微调未做（路线图的第 16、18 项，已明确搁置）
-
-## 常见问题
-
-**`run_pytest` 报沙箱不可用** → Docker Desktop 没启动。启动后重试。
-
-**接口返回 403「工作区不在允许范围内」** → 把目录加进 `CODEPILOT_AGENT_WORKSPACE_ROOTS`，或用 `workspaces/` 下的克隆。
-
-**接口返回 401** → 配了 `CODEPILOT_API_TOKEN` 但没带 `X-CodePilot-Token` 头。
-
-**中文日志乱码** → 设置 `PYTHONUTF8=1`；`start.bat` 已内置。
-
-**httpx 报 `Invalid port: ':1]'`** → 环境变量 `NO_PROXY` 里含 `[::1]`，需要清掉并设成 `localhost,127.0.0.1,::1`。
-
-**`ModuleNotFoundError: backend.app.agent.task_graph`** → 图已经移到子包，正确路径是 `backend.app.agent.graphs.task_graph`。
