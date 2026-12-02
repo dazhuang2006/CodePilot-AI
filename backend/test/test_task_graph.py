@@ -1,5 +1,8 @@
 """任务生命周期图：准备分支、收尾文案、工作区切换（不联网）。"""
 
+import asyncio
+import subprocess
+
 import pytest
 
 from backend.app.agent.integrations import github as github_mod
@@ -12,6 +15,9 @@ class _Settings:
     agent_clone_dir = None          # 每个测试用 tmp_path 覆盖
     agent_approval_mode = "auto"    # 图里新增了审批节点，它会读这个字段
     agent_publish_enabled = False   # 发布节点默认关闭
+    agent_review_enabled = False   # 这些测试验证路由，不关心规则审
+    agent_review_allow_test_edits = False
+    agent_review_max_files = 5
 
 
 @pytest.fixture(autouse=True)
@@ -45,7 +51,7 @@ def _invoke(graph, **overrides):
         "attempt": 0, "repeated": 0, "status": "pending", "history": [],
     }
     state.update(overrides)
-    return graph.invoke(state)
+    return asyncio.run(graph.ainvoke(state))
 
 
 # ---------- prepare 的四种输入 ----------
@@ -172,6 +178,51 @@ def test_failed_fix_reports_attempts(tmp_path) -> None:
     assert "尝试上限到了" in result["summary"]
 
 
+# ---------- 规则审接入 ----------
+
+def _git_repo(tmp_path):
+    """建一个真 git 仓库，规则审要靠 git 判断改动。"""
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "app.py").write_text("X = 1\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "init"],
+        cwd=root, check=True,
+    )
+    return root
+
+
+def test_review_rejects_when_nothing_changed(tmp_path, _stub_settings) -> None:
+    """测试绿但一行没改——必须判失败，不能报"已修复"。"""
+    _stub_settings.agent_review_enabled = True
+    ws = _git_repo(tmp_path)
+    graph = build_task_graph(fix_node=_fix_stub("passed"))
+
+    result = _invoke(graph, workspace=str(ws))
+
+    assert result["status"] == "failed"
+    assert result["review_verdict"] == "reject"
+    assert "规则审" in result["summary"]
+
+
+def test_review_passes_when_source_changed(tmp_path, _stub_settings) -> None:
+    _stub_settings.agent_review_enabled = True
+    ws = _git_repo(tmp_path)
+
+    def fix_node(state):
+        (ws / "app.py").write_text("X = 2\n", encoding="utf-8")
+        return {"status": "passed", "attempt": 1, "fix_summary": "改好了"}
+
+    graph = build_task_graph(fix_node=fix_node)
+    result = _invoke(graph, workspace=str(ws))
+
+    assert result["status"] == "passed"
+    assert result["review_verdict"] == "pass"
+    assert result["review_files"] == ["app.py"]
+
+
 # ---------- 工作区切换 ----------
 
 def test_fix_node_runs_inside_target_workspace(monkeypatch, tmp_path) -> None:
@@ -179,14 +230,14 @@ def test_fix_node_runs_inside_target_workspace(monkeypatch, tmp_path) -> None:
     seen: dict[str, object] = {}
 
     class FakeFixGraph:
-        def invoke(self, state):
+        async def ainvoke(self, state):
             seen["workspace"] = current_workspace()
             return {"status": "passed", "attempt": 1, "fix_summary": "ok"}
 
     monkeypatch.setattr(task_mod, "build_fix_graph", lambda: FakeFixGraph())
 
     node = make_fix_node()
-    node({"workspace": str(tmp_path)})
+    asyncio.run(node({"workspace": str(tmp_path)}))
 
     assert seen["workspace"] == tmp_path.resolve()
 
@@ -194,7 +245,7 @@ def test_fix_node_runs_inside_target_workspace(monkeypatch, tmp_path) -> None:
 def test_fix_node_without_workspace_fails() -> None:
     node = make_fix_node()
 
-    result = node({})
+    result = asyncio.run(node({}))
 
     assert result["status"] == "failed"
     assert "没有工作区" in result["fix_summary"]
@@ -209,7 +260,7 @@ def test_build_task_graph_wires_fix_through_workspace_switch(monkeypatch, tmp_pa
     seen: dict[str, object] = {}
 
     class FakeFixGraph:
-        def invoke(self, state):
+        async def ainvoke(self, state):
             seen["workspace"] = current_workspace()
             return {"status": "passed", "attempt": 1, "fix_summary": "ok"}
 

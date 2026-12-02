@@ -1,3 +1,4 @@
+import asyncio
 import subprocess
 from pathlib import Path
 from typing import TypedDict
@@ -6,6 +7,7 @@ from langgraph.graph import END, START, StateGraph
 
 from backend.app.agent.integrations import github, publish as publish_mod
 from backend.app.agent.graphs.fix_loop import build_fix_graph
+from backend.app.agent.review.rules import review_workspace
 from backend.app.agent.workspace import use_workspace
 from backend.app.core.settings import get_settings
 from langgraph.types import Command, interrupt
@@ -32,6 +34,11 @@ class TaskState(TypedDict, total=False):
     branch: str
     pr_url: str
     publish_note: str
+
+    # review 产出（规则审）
+    review_verdict: str
+    review_note: str
+    review_files: list[str]
 
     approved: bool | None  # 审批结果；None 表示还没问
 
@@ -123,12 +130,14 @@ def make_fix_node():
     """把修复子图包成一个节点，并在目标工作区里执行。"""
     fix_graph = build_fix_graph()
 
-    def fix_node(state: TaskState) -> dict:
+    async def fix_node(state: TaskState) -> dict:
         workspace = state.get("workspace")
         if not workspace:
             return {"status": "failed", "fix_summary": "没有工作区，无法修复"}
+        # use_workspace 是 ContextVar，必须在节点内部设：异步节点跑在别的任务里，
+        # 在外面设的话工具会拿到默认工作区（本项目）
         with use_workspace(workspace):
-            return fix_graph.invoke(state)
+            return await fix_graph.ainvoke(state)
 
     return fix_node
 
@@ -150,7 +159,9 @@ def summary_note(state:TaskState)->str:
         head = f"{name} 任务未完成"
     diff = _git(Path(workspace), "diff", "--stat") if workspace else ""
     #把头部说明、本次修复摘要放进列表，后面追加内容，最后统一拼接
-    parts = [head, fix_summary]
+    parts = [head, fix_summary, str(state.get("review_note", ""))]
+    if existing:
+        parts.append(existing)
     if diff:
         #如果有改动，添加摘要
         parts.append("改动统计：\n" + diff)
@@ -166,7 +177,7 @@ def after_prepare(state: TaskState) -> str:
     return "summarize" if state.get("status") == "failed" else "approve"
 
 #审批
-def approval_node(state:TaskState)->str:
+async def approval_node(state:TaskState)->dict:
     settings=get_settings()
     history=list(state.get("history",[]))
     if settings.agent_approval_mode !="interrupt":
@@ -188,7 +199,7 @@ def after_approval(state:TaskState)->str:
     return "fix" if state.get("approved") else "summarize"
 
 
-def publish_node(state:TaskState)->str:
+async def publish_node(state:TaskState)->dict:
     """把修复推送到GitHub"""
     settings=get_settings()
     history=list(state.get("history",[]))
@@ -204,8 +215,10 @@ def publish_node(state:TaskState)->str:
     #提交标题
     title = f"fix: {str(state.get('task', '修复'))[:60]}"
     try:
-        result = publish_mod.publish(
-            Path(workspace), branch, title=title, body=state.get("summary", "")
+        # git 命令与 GitHub API 都是阻塞调用，丢线程池
+        result = await asyncio.to_thread(
+            publish_mod.publish,
+            Path(workspace), branch, title=title, body=state.get("summary", ""),
         )
     except Exception as exc:
         return {"publish_note": f"发布失败：{exc}", "history": [*history, "发布失败"]}
@@ -218,9 +231,54 @@ def publish_node(state:TaskState)->str:
             "publish_note": note,
             "history": [*history, note]}
 
+async def review_node(state: TaskState) -> dict:
+    """规则审：只看 git diff，不花 token。
+
+    拦截两类"假绿"：什么都没改、改了测试文件。
+    """
+    settings = get_settings()
+    history = list(state.get("history", []))
+
+    if not settings.agent_review_enabled:
+        return {"review_verdict": "skipped",
+                "review_note": "规则审已关闭",
+                "history": [*history, "跳过规则审"]}
+
+    workspace = state.get("workspace")
+    if not workspace or state.get("status") != "passed":
+        return {"review_verdict": "skipped",
+                "review_note": "修复未通过，无需审核",
+                "history": [*history, "跳过规则审"]}
+
+    # git 是阻塞调用，丢线程池
+    review = await asyncio.to_thread(review_workspace, Path(workspace))
+
+    note = review.summary()
+    if review.blocked:
+        note += "\n本次改动被拒绝：不会推送，需要人工确认。"
+        return {"review_verdict": "reject",
+                "review_note": note,
+                "review_files": review.changed_files,
+                "status": "failed",
+                "history": [*history, "规则审：拒绝"]}
+
+    return {"review_verdict": "pass",
+            "review_note": note,
+            "review_files": review.changed_files,
+            "history": [*history, "规则审：通过"]}
+
+
 def after_fix(state:TaskState)->str:
-    settings=get_settings()
-    if settings.agent_publish_enabled and state.get("status") == "passed":
+    """修完去哪：通过了才值得审。"""
+    if state.get("status") == "passed":
+        return "review"
+    return "summarize"
+
+
+def after_review(state: TaskState) -> str:
+    """审完去哪：通过且开了发布才推。"""
+    settings = get_settings()
+    if settings.agent_publish_enabled and state.get("review_verdict") == "pass":
         return "publish"
     return "summarize"
 
@@ -230,6 +288,7 @@ def build_task_graph(fix_node=None, checkpointer=None):
     builder.add_node("prepare", prepare_node)
     builder.add_node("approve", approval_node)
     builder.add_node("fix", fix_node or make_fix_node())
+    builder.add_node("review", review_node)
     builder.add_node("summarize", summary_note)
     builder.add_node("publish", publish_node)
 
@@ -241,7 +300,10 @@ def build_task_graph(fix_node=None, checkpointer=None):
         "approve", after_approval, {"fix": "fix", "summarize": "summarize"}
     )
     builder.add_conditional_edges(
-        "fix", after_fix, {"publish": "publish", "summarize": "summarize"}
+        "fix", after_fix, {"review": "review", "summarize": "summarize"}
+    )
+    builder.add_conditional_edges(
+        "review", after_review, {"publish": "publish", "summarize": "summarize"}
     )
     builder.add_edge("publish", "summarize")
     builder.add_edge("summarize", END)
@@ -254,39 +316,23 @@ def run_task(
     run_id: str = "run",
     thread_id: str | None = None,
 ) -> TaskState:
-    """跑完整生命周期。审批模式为 interrupt 时，返回里会带 "__interrupt__"。"""
-    graph = build_task_graph(checkpointer=get_checkpointer())
-    config = {"configurable": {"thread_id": thread_id or f"task-{run_id}"}}
-    return graph.invoke({
-        "task": task, "repo": repo, "workspace": workspace, "run_id": run_id,
-        "attempt": 0, "repeated": 0, "status": "pending", "history": [], "approved": None,
-    }, config=config)
+    """同步包装：给脚本/命令行用。
+
+    图本身是异步的（节点要 await 异步 Agent），这里只是替调用方起一个循环。
+    """
+    return asyncio.run(
+        arun_task(task, repo=repo, workspace=workspace, run_id=run_id, thread_id=thread_id)
+    )
 
 
 def resume_task(decision: dict, thread_id: str) -> TaskState:
-    """恢复一个被 interrupt 暂停的任务。
+    """同步包装：恢复一个被 interrupt 暂停的任务。"""
+    return asyncio.run(aresume_task(decision, thread_id))
 
-    decision 形如 {"approved": True} 或 {"approved": False, "reason": "..."}
-    """
-    graph = build_task_graph(checkpointer=get_checkpointer())
-    config = {"configurable": {"thread_id": thread_id}}
-    return graph.invoke(Command(resume=decision), config=config)
 
 def run_issue(issue_url: str, run_id: str = "issue", thread_id: str | None = None) -> TaskState:
-    """从 issue 链接开始：抓标题+正文 → 当任务描述 → 跑完整流程。"""
-    repo, number = github.parse_issue_url(issue_url)
-    issue = github.get_issue(repo, number)
-
-    title = str(issue.get("title", "")).strip()
-    body = str(issue.get("body") or "").strip()
-    task = f"{title}\n\n{body[:4000]}"          # 正文截断，避免把上下文塞爆
-
-    return run_task(
-        task,
-        repo=f"https://github.com/{repo.full}",
-        run_id=run_id,
-        thread_id=thread_id,
-    )
+    """同步包装：从 issue 链接开始。"""
+    return asyncio.run(arun_issue(issue_url, run_id=run_id, thread_id=thread_id))
 
 
 # ---------- 异步入口：HTTP 层用，避免阻塞事件循环 ----------

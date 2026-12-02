@@ -72,6 +72,10 @@ class Settings(BaseSettings):
     # ---- 修复循环 ----
     agent_max_fix_attempts: int = 3  # 含首次，也就是最多重试 2 回
     agent_no_progress_limit: int = 2  # 连续这么多次失败指纹相同 → 提前终止
+    # ---- 规则审（不花 token，只看 diff）----
+    agent_review_enabled: bool = True
+    agent_review_allow_test_edits: bool = False   # 默认不允许改测试文件
+    agent_review_max_files: int = 5               # 超过只提示
     # ---- 轨迹 ----
     agent_trace_enabled: bool = True
     agent_trace_dir: Path = PROJECT_ROOT / "logs" / "traces"

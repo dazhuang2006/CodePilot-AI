@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import re
 from typing import TypedDict
@@ -5,7 +6,7 @@ from typing import TypedDict
 from langchain_core.messages import HumanMessage
 from langgraph.graph import END, START, StateGraph
 
-from backend.app.agent.build import get_agent
+from backend.app.agent.build import aget_agent
 from backend.app.core.settings import get_settings
 from backend.tools.exec import run_pytest
 #这个正则扫出所有 `FAILED` 测试名
@@ -37,7 +38,11 @@ def _note(state:FixState,text:str)->list[str]:
     #把新历史拼进去
     return [*state.get("history", []), text]
 
-def attempt_node(state:FixState)->dict:
+async def attempt_node(state:FixState)->dict:
+    """让 Agent 改代码。
+
+    异步是必须的：异步 Agent 才带 MCP 工具，而且它配的是 AsyncSqliteSaver。
+    """
     settings = get_settings()
     attempt = state.get("attempt", 0)+1
     hint=""
@@ -55,15 +60,17 @@ def attempt_node(state:FixState)->dict:
         f"3. 这是第 {attempt}/{settings.agent_max_fix_attempts} 次尝试"
         f"{hint}"
     )
-    result = get_agent().invoke(
+    agent = await aget_agent()
+    result = await agent.ainvoke(
         {"messages": [HumanMessage(content=prompt)]},
         config={"configurable": {"thread_id": f"{state.get('run_id', 'run')}-a{attempt}"}},
     )
     answer = result["messages"][-1].content
     return {"attempt": attempt, "history": _note(state, f"第 {attempt} 次修改：{str(answer)[:200]}")}
 
-def verify_node(state:FixState)->dict:
-    output=str(run_pytest.invoke({}))
+async def verify_node(state:FixState)->dict:
+    """跑测试验证。run_pytest 是同步 subprocess，丢线程池避免堵事件循环。"""
+    output=str(await asyncio.to_thread(run_pytest.invoke, {}))
     if "exit_code=0" in output:
         return {
             "status": "passed",

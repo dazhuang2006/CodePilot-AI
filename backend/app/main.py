@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from backend.app.agent.build import get_agent, reset_async_agent
 from backend.app.agent.integrations.mcp import refresh_mcp_tools
+from backend.app.agent.store.persistence import close_async_checkpointer
 from backend.app.api.routes.agent import router as agent_router
 from backend.app.api.routes.health import router as health_router
 from backend.app.api.routes.task import router as task_router
@@ -34,6 +35,7 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         await queue.stop()
+        await close_async_checkpointer()
 
 
 def create_app() -> FastAPI:

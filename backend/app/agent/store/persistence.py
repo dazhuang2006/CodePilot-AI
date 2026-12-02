@@ -13,6 +13,7 @@ from pathlib import Path
 from backend.app.core.settings import get_settings
 
 _async_saver: AsyncSqliteSaver | None = None
+_async_conn: "aiosqlite.Connection | None" = None
 
 
 @lru_cache
@@ -35,9 +36,10 @@ def get_checkpointer() -> SqliteSaver:
 async def get_async_checkpointer() -> AsyncSqliteSaver:
     """异步 checkpointer（async 图、HTTP 端点用）。
 
-    进程内复用同一个 saver：连接是 aiosqlite 的，跨请求共享没问题。
+    进程内复用同一个 saver：aiosqlite 的连接跑在独立线程里，
+    每次新建都会多一个线程，而且进程退出时不会自己收掉——所以必须缓存。
     """
-    global _async_saver
+    global _async_saver, _async_conn
     if _async_saver is not None:
         return _async_saver
 
@@ -48,7 +50,23 @@ async def get_async_checkpointer() -> AsyncSqliteSaver:
     await _apply_pragmas_async(conn, get_settings().sqlite_busy_timeout_ms)
     saver = AsyncSqliteSaver(conn)
     await saver.setup()              # 异步版要 await
+
+    _async_conn = conn
+    _async_saver = saver
     return saver
+
+
+async def close_async_checkpointer() -> None:
+    """关掉异步连接。
+
+    不关的话进程退不掉：aiosqlite 的工作线程还在等消息，
+    脚本或服务 shutdown 时会挂住（实测踩过）。
+    """
+    global _async_saver, _async_conn
+    if _async_conn is not None:
+        await _async_conn.close()
+    _async_conn = None
+    _async_saver = None
 
 
 def reset_checkpointer() -> None:

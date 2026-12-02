@@ -1,5 +1,7 @@
 """修复子图的编排逻辑（不联网、不跑真测试）。"""
 
+import asyncio
+
 import pytest
 from langchain_core.messages import AIMessage
 
@@ -20,11 +22,14 @@ def _stub_agent(monkeypatch):
     calls: list[dict] = []
 
     class FakeGraph:
-        def invoke(self, payload, config=None):
+        async def ainvoke(self, payload, config=None):
             calls.append(config or {})
             return {"messages": [AIMessage(content="已改好")]}
 
-    monkeypatch.setattr(fix_loop, "get_agent", lambda: FakeGraph())
+    async def _get():
+        return FakeGraph()
+
+    monkeypatch.setattr(fix_loop, "aget_agent", _get)
     return calls
 
 
@@ -43,10 +48,10 @@ def _fake_pytest(monkeypatch, outputs):
 
 
 def _run():
-    return build_fix_graph().invoke({
+    return asyncio.run(build_fix_graph().ainvoke({
         "task": "修好", "run_id": "t", "attempt": 0,
         "repeated": 0, "status": "pending", "history": [],
-    })
+    }))
 
 
 def test_first_attempt_invokes_agent(monkeypatch, _stub_agent):
