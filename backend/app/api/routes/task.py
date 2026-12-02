@@ -1,10 +1,15 @@
 """任务接口：把任务图暴露成 HTTP。
 
-四个端点：
+五个端点：
 - POST /task                 建任务；审批模式为 interrupt 时返回待批内容
 - POST /task/{thread_id}/resume  批准/拒绝后继续
 - GET  /task/{thread_id}     查状态（读 checkpointer，不重跑）
 - GET  /task/{thread_id}/diff 查工作区当前未提交改动
+- GET  /tasks                队列与最近任务
+
+两种提交方式：
+- 默认同步：等到暂停或跑完才返回，前端逻辑简单
+- prefer_async=true：立即返回 thread_id，任务进队列后台跑（并发受队列限制）
 
 为什么用 async：任务图可能有几十秒，同步端点会占住线程；这里用 ainvoke，
 LangGraph 自己把同步节点丢进线程池，事件循环不被堵。
@@ -24,6 +29,7 @@ from backend.app.agent.graphs.task_graph import (
     build_task_graph,
 )
 from backend.app.api.security import ensure_workspace_allowed, require_token
+from backend.app.api.task_queue import QueueFull, get_queue
 
 router = APIRouter(tags=["task"], dependencies=[Depends(require_token)])
 
@@ -34,6 +40,10 @@ class TaskRequest(BaseModel):
     repo: str | None = Field(default=None, max_length=300, description="GitHub 仓库地址")
     workspace: str | None = Field(default=None, max_length=500, description="本地工作区")
     run_id: str | None = Field(default=None, max_length=40, description="给分支起名用")
+    prefer_async: bool = Field(
+        default=False,
+        description="true 时立即返回，任务进队列后台执行",
+    )
 
 
 class TaskResponse(BaseModel):
@@ -74,26 +84,48 @@ def _to_response(state: dict, thread_id: str) -> TaskResponse:
     )
 
 
+async def _run_job(payload: TaskRequest, thread_id: str, workspace: str | None) -> dict:
+    """真正跑任务图。异步模式下由队列 worker 调用。"""
+    if payload.issue:
+        return await arun_issue(
+            payload.issue, run_id=payload.run_id or "issue", thread_id=thread_id
+        )
+    if payload.task:
+        return await arun_task(
+            payload.task,
+            repo=payload.repo,
+            workspace=workspace,
+            run_id=payload.run_id or "task",
+            thread_id=thread_id,
+        )
+    raise HTTPException(status_code=422, detail="task 和 issue 至少给一个")
+
+
 @router.post("/task", response_model=TaskResponse, summary="建一个修复任务")
 async def create_task(payload: TaskRequest) -> TaskResponse:
+    if not payload.task and not payload.issue:
+        raise HTTPException(status_code=422, detail="task 和 issue 至少给一个")
+
     thread_id = f"task-{payload.run_id or uuid.uuid4().hex[:8]}"
 
+    # 工作区校验放在入队之前：非法路径要立刻 403，而不是在后台失败
+    allowed = ensure_workspace_allowed(payload.workspace)
+    workspace = str(allowed) if allowed else None
+    task_text = payload.task or payload.issue or ""
+
+    if payload.prefer_async:
+        try:
+            get_queue().submit(
+                thread_id,
+                task_text,
+                lambda: _run_job(payload, thread_id, workspace),
+            )
+        except QueueFull as exc:
+            raise HTTPException(status_code=429, detail=str(exc))
+        return TaskResponse(thread_id=thread_id, status="queued")
+
     try:
-        if payload.issue:
-            state = await arun_issue(
-                payload.issue, run_id=payload.run_id or "issue", thread_id=thread_id
-            )
-        elif payload.task:
-            allowed = ensure_workspace_allowed(payload.workspace)
-            state = await arun_task(
-                payload.task,
-                repo=payload.repo,
-                workspace=str(allowed) if allowed else None,
-                run_id=payload.run_id or "task",
-                thread_id=thread_id,
-            )
-        else:
-            raise HTTPException(status_code=422, detail="task 和 issue 至少给一个")
+        state = await _run_job(payload, thread_id, workspace)
     except HTTPException:
         raise
     except github.GitHubError as exc:
@@ -102,6 +134,17 @@ async def create_task(payload: TaskRequest) -> TaskResponse:
         raise HTTPException(status_code=502, detail=f"任务执行失败：{github.scrub(str(exc))}")
 
     return _to_response(state, thread_id)
+
+
+@router.get("/tasks", summary="任务队列与最近任务")
+def list_tasks() -> dict:
+    queue = get_queue()
+    return {
+        "concurrency": queue.concurrency,
+        "capacity": queue.capacity,
+        "active": queue.active_count(),
+        "jobs": queue.list(),
+    }
 
 
 @router.post("/task/{thread_id}/resume", response_model=TaskResponse, summary="批准或拒绝后继续")
@@ -120,6 +163,11 @@ async def resume_task_endpoint(thread_id: str, payload: ResumeRequest) -> TaskRe
 
 @router.get("/task/{thread_id}", response_model=TaskResponse, summary="查任务当前状态")
 def get_task(thread_id: str) -> TaskResponse:
+    job = get_queue().get(thread_id)
+    if job is not None and job.state is None:
+        # 还在排队或正在跑：checkpoint 里还没有新状态，直接报队列状态
+        return TaskResponse(thread_id=thread_id, status=job.status, need_approval=False)
+
     graph = build_task_graph(checkpointer=get_checkpointer())
     try:
         snapshot = graph.get_state({"configurable": {"thread_id": thread_id}})

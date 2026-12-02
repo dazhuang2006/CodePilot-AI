@@ -81,6 +81,9 @@ class Settings(BaseSettings):
     log_dir: Path = PROJECT_ROOT / "logs"
     # ---- SQLite ----
     sqlite_busy_timeout_ms: int = 5_000
+    # ---- 任务队列 ----
+    agent_max_concurrent_tasks: int = 2  # 同时跑几个任务
+    agent_task_queue_capacity: int = 20  # 排队上限，超了返回 429
 
     sandbox_enabled: bool = True                      # 走 Docker；设 false 回退宿主机
     sandbox_image: str = "codepilot-sandbox:latest"
@@ -92,6 +95,10 @@ class Settings(BaseSettings):
     # ---- API 安全 ----
     api_token: SecretStr | None = None          # 配了就校验请求头；没配只允许本机
     agent_workspace_roots: str = ""             # 额外允许的工作区根，逗号或分号分隔
+
+    # ---- 任务队列 ----
+    agent_max_concurrent_tasks: int = 2         # 同时跑几个任务
+    agent_task_queue_capacity: int = 20         # 排队上限，超了返回 429
 
 
     @property
