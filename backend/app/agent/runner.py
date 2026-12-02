@@ -6,7 +6,7 @@ from pathlib import Path
 import uuid as _uuid
 from langchain_core.messages import AIMessage, BaseMessage
 
-from backend.app.agent.build import get_agent
+from backend.app.agent.build import aget_agent, get_agent
 from backend.app.agent.middleware.trace import maybe_trace
 from backend.app.agent.workspace import use_workspace, current_workspace
 
@@ -124,8 +124,11 @@ def run_agent(
         return _run_sync(question, tid)
 
 async def _run_async(question: str, thread_id: str) -> AgentRunResult:
-    """真正执行一轮任务（异步），不含工作区切换。"""
-    graph = get_agent()
+    """真正执行一轮任务（异步），不含工作区切换。
+
+    异步路径用 aget_agent：它带 MCP 工具、配 AsyncSqliteSaver。
+    """
+    graph = await aget_agent()
     start = _history_len(graph, thread_id)
 
     with maybe_trace(run_id=_uuid.uuid4().hex[:12], thread_id=thread_id,

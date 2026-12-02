@@ -96,9 +96,16 @@ class Settings(BaseSettings):
     api_token: SecretStr | None = None          # 配了就校验请求头；没配只允许本机
     agent_workspace_roots: str = ""             # 额外允许的工作区根，逗号或分号分隔
 
-    # ---- 任务队列 ----
-    agent_max_concurrent_tasks: int = 2         # 同时跑几个任务
-    agent_task_queue_capacity: int = 20         # 排队上限，超了返回 429
+    # ---- MCP ----
+    mcp_enabled: bool = False
+    # JSON：{"github": {"transport": "streamable_http", "url": "...", "headers": {...}}}
+    # headers 里支持 ${VAR} 占位，由环境变量注入，避免把 token 写进配置文件
+    mcp_servers: str = ""
+    # 只放行这些工具（裸名，逗号分隔）；留空 = 一个都不放行
+    mcp_allowed_tools: str = (
+        "search_code,search_issues,search_repositories,"
+        "get_file_contents,issue_read,pull_request_read"
+    )
 
 
     @property

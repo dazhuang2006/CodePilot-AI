@@ -101,6 +101,13 @@ def _empty_state():
     return types.SimpleNamespace(values={"messages": []})
 
 
+def _fake_aget(graph):
+    """异步 runner 现在走 aget_agent()，桩要包成协程函数。"""
+    async def _get():
+        return graph
+    return _get
+
+
 def test_async_run_agent_uses_ainvoke(monkeypatch) -> None:
 
     class FakeGraph:
@@ -110,7 +117,7 @@ def test_async_run_agent_uses_ainvoke(monkeypatch) -> None:
         async def ainvoke(self, payload, config=None):
             return {"messages": [HumanMessage(content="hi"), AIMessage(content="ok")]}
 
-    monkeypatch.setattr(runner_mod, "get_agent", lambda: FakeGraph())
+    monkeypatch.setattr(runner_mod, "aget_agent", _fake_aget(FakeGraph()))
 
     result = asyncio.run(runner_mod.async_run_agent("hi"))
 
@@ -151,7 +158,7 @@ def test_async_run_agent_switches_workspace(monkeypatch, tmp_path) -> None:
             seen["workspace"] = current_workspace()
             return {"messages": [HumanMessage(content="hi"), AIMessage(content="ok")]}
 
-    monkeypatch.setattr(runner_mod, "get_agent", lambda: FakeGraph())
+    monkeypatch.setattr(runner_mod, "aget_agent", _fake_aget(FakeGraph()))
 
     asyncio.run(runner_mod.async_run_agent("hi", tmp_path))
 
